@@ -72,6 +72,8 @@
           diffs: { AGA: 'G', AGG: 'G', ATA: 'M', TGA: 'W' }, altStarts: ['TTG', 'GTG', 'ATA'] },
     14: { name: 'Alternative Flatworm Mitochondrial',
           diffs: { AAA: 'N', AGA: 'S', AGG: 'S', TAA: 'Y', TGA: 'W' }, altStarts: [] },
+    15: { name: 'Blepharisma Nuclear',
+          diffs: { TAG: 'Q' },                                 altStarts: [] },
     16: { name: 'Chlorophycean Mitochondrial',
           diffs: { TAG: 'L' },                                altStarts: [] },
     21: { name: 'Trematode Mitochondrial',
@@ -102,12 +104,12 @@
           note: 'Context-dependent code: TAA/TAG are read as Glu OR stop depending on ' +
                 'context and cannot be called from sequence alone; TGA reads as Trp.' },
     33: { name: 'Cephalodiscidae Mitochondrial',
-          diffs: { TAA: 'Y', AGA: 'S', AGG: 'K', TGA: 'W' }, altStarts: ['GTG', 'TTG'] }
+          diffs: { TAA: 'Y', AGA: 'S', AGG: 'K', TGA: 'W' }, altStarts: ['GTG', 'TTG', 'CTG'] }
   };
 
   // Deterministic display order for the UI select. Context-dependent codes
   // (27/28/31) are listed last so the common set leads.
-  var ORDER = [1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 16, 21, 22, 23, 24, 25, 26, 33, 27, 28, 31];
+  var ORDER = [1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 15, 16, 21, 22, 23, 24, 25, 26, 33, 27, 28, 31];
 
   var DEFAULT_ID = 11;
 
