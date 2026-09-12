@@ -73,11 +73,13 @@ premature stops).
 ## Genetic code (any organism)
 
 A selector offers the common **NCBI translation tables** (1, 2, 3, 4, 5, 6, 9, 10,
-11, 12, 13, 14, 16, 21, 22, 23, 24, 25, 26, 33, plus the ambiguous 27/28/31 which
+11, 12, 13, 14, 15, 16, 21, 22, 23, 24, 25, 26, 33, plus the ambiguous 27/28/31 which
 are flagged, not hard-called). The stop set is data-driven per table, so organisms
 that reassign codons are handled correctly — e.g. **table 4** (Mycoplasma) drops
 `TGA`, **table 6** (ciliates) keeps only `TGA`, **table 2** (vertebrate mito) adds
-`AGA`/`AGG`, and **tables 22/23** add the non-canonical stops `TCA`/`TTA`. Per-CDS
+`AGA`/`AGG`, **tables 22/23** add the non-canonical stops `TCA`/`TTA`, and
+**table 15** (Blepharisma Nuclear — the code used by crAss-like phages and Lak
+megaphages) reassigns `TAG` to glutamine, leaving only `TAA`/`TGA` as stops. Per-CDS
 `transl_table` declarations are honored. The table is auto-selected from a declared
 `transl_table`, or inferred from organism keywords in the headers, or you can just
 **indicate your organism** and let the tool pick — and you can always override it
@@ -98,9 +100,9 @@ all formats, so a row in one file maps to the same feature in another.
 
 | Format | Notes |
 |--------|-------|
-| **CSV** / **JSON** | full table + summary; JSON includes provenance (organism, table) |
-| **GFF3** (`.gff3`) | 1-based, inclusive; phase column `0` (frame is an attribute); percent-encoded attributes; `Is_circular` for circular inputs — drops into IGV/genome browsers |
-| **BED** (`.bed`) | **0-based, half-open** (`chromStart = start − 1`); optional colored `itemRgb` |
+| **CSV** / **TSV** / **Markdown** / **JSON** | full table + summary; every row/record carries `transl_table` (the NCBI genetic-code id the run used), and JSON also includes full provenance (organism, table, source) |
+| **GFF3** (`.gff3`) | 1-based, inclusive; phase column `.` (frame is an attribute, not the phase — phase is only meaningful for CDS); percent-encoded attributes; `transl_table=<id>` attribute plus a `# genetic code: table N` comment; `Is_circular` for circular inputs; origin-wrapping stops are emitted as two same-`ID` features rather than dropped — drops into IGV/genome browsers |
+| **BED** (`.bed`) | **0-based, half-open** (`chromStart = start − 1`); optional colored `itemRgb`; a `# genetic code: table N` comment; origin-wrapping stops are emitted as two same-`name` rows rather than dropped |
 | **FASTA** (`.fna` / `.faa`) | extracted ORF nucleotides and translated proteins (coding/ORF mode) |
 | **Figures** (`.svg` / `.png`) | any on-screen chart, exported as vector SVG or raster PNG |
 
@@ -207,6 +209,12 @@ order — deliberately, so the app works identically via `file://` and `https://
   sequence alone** — the app flags candidates rather than asserting them. ORFs are
   not joined across a circular origin. Genetic code is applied globally (mixed
   `transl_table` files warn).
+- On a **circular** replicon, frame numbering across the origin junction uses the
+  same `(position % 3) + 1` rule as the linear pass, which only continues the
+  same reading frame across the junction when the replicon length is a multiple
+  of 3 — this is inherent to how reading frames wrap on a circle, not a bug, but
+  it means the frame label of an origin-spanning codon can look discontinuous
+  for replicon lengths not divisible by 3.
 
 ## Browser support
 
