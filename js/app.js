@@ -14,6 +14,11 @@
 (function (global, document) {
   'use strict';
 
+  // App version. Bumped with each dated fix/feature pass; see CHANGELOG.md.
+  // Not tied to any package manifest (this repo has none) -- this constant is
+  // the source of truth.
+  var APP_VERSION = '0.2.0';
+
   var MAX_TABLE_ROWS = 5000;
   var RENDER_CHUNK = 500;
   var DEFAULT_TABLE_ID = (global.CodonTables && global.CodonTables.DEFAULT_ID) || 11;
@@ -1495,7 +1500,7 @@
     var includeAnnotation = state.annotationActive;
     global.CodonReport.triggerDownload(
       baseFilename() + '.stop_codons.csv',
-      global.CodonReport.toCSV(state.hits, { includeAnnotation: includeAnnotation }),
+      global.CodonReport.toCSV(state.hits, { includeAnnotation: includeAnnotation, tableId: state.activeTableId }),
       'text/csv;charset=utf-8'
     );
   }
@@ -1533,7 +1538,7 @@
     if (!state.summary) return;
     global.CodonReport.triggerDownload(
       baseFilename() + '.stop_codons.tsv',
-      global.CodonReport.toTSV(state.hits, { includeAnnotation: state.annotationActive }),
+      global.CodonReport.toTSV(state.hits, { includeAnnotation: state.annotationActive, tableId: state.activeTableId }),
       'text/tab-separated-values;charset=utf-8'
     );
   }
@@ -1542,7 +1547,7 @@
     if (!state.summary) return;
     global.CodonReport.triggerDownload(
       baseFilename() + '.stop_codons.md',
-      global.CodonReport.toMarkdown(state.hits, { includeAnnotation: state.annotationActive }),
+      global.CodonReport.toMarkdown(state.hits, { includeAnnotation: state.annotationActive, tableId: state.activeTableId }),
       'text/markdown;charset=utf-8'
     );
   }
@@ -1575,12 +1580,12 @@
 
   function onCopyTsv() {
     if (!state.summary) { showInfo('Run a scan first, then copy the table.'); return; }
-    copyToClipboard(global.CodonReport.toTSV(state.hits, { includeAnnotation: state.annotationActive }),
+    copyToClipboard(global.CodonReport.toTSV(state.hits, { includeAnnotation: state.annotationActive, tableId: state.activeTableId }),
       'Results table (TSV)');
   }
   function onCopyMarkdown() {
     if (!state.summary) { showInfo('Run a scan first, then copy the table.'); return; }
-    copyToClipboard(global.CodonReport.toMarkdown(state.hits, { includeAnnotation: state.annotationActive }),
+    copyToClipboard(global.CodonReport.toMarkdown(state.hits, { includeAnnotation: state.annotationActive, tableId: state.activeTableId }),
       'Results table (Markdown)');
   }
 
@@ -1718,7 +1723,10 @@
     if (!state.summary || !global.CodonExport) return;
     global.CodonReport.triggerDownload(
       baseFilename() + '.stop_codons.gff3',
-      global.CodonExport.toGFF3(state.hits, state.records, {}),
+      global.CodonExport.toGFF3(state.hits, state.records, {
+        tableId: state.activeTableId,
+        tableName: global.CodonTables.get(state.activeTableId).name
+      }),
       'text/plain;charset=utf-8'
     );
   }
@@ -1729,7 +1737,9 @@
     global.CodonReport.triggerDownload(
       baseFilename() + (bed9 ? '.stop_codons.bed9.bed' : '.stop_codons.bed'),
       global.CodonExport.toBED(state.hits, {
-        bed9: bed9, stops: activeStops(),
+        bed9: bed9, stops: activeStops(), records: state.records,
+        tableId: state.activeTableId,
+        tableName: global.CodonTables.get(state.activeTableId).name,
         palette: (global.CodonPalettes && global.CodonPalettes.bedPalette(state.colorScheme)) || null
       }),
       'text/plain;charset=utf-8'

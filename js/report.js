@@ -181,12 +181,17 @@
   // formats stay identical in column set, order, and hit-id threading. `strand`
   // and `frame` stay separate columns (matching the long-standing CSV); the
   // frame value is the unsigned reading frame (1/2/3) as in the CSV.
-  function resultsHeader(includeAnnotation) {
+  // `translTable` (NCBI table id, e.g. 11) is threaded onto every row so a
+  // CSV/TSV/Markdown export carries the genetic code it was generated under —
+  // two exports of the same FASTA under different tables can otherwise differ
+  // in their stop set while being textually indistinguishable in provenance.
+  function resultsHeader(includeAnnotation, translTable) {
     var cols = ['stop_id', 'seq_id', 'start', 'end', 'strand', 'frame', 'codon', 'name'];
     if (includeAnnotation) cols = cols.concat(['gene', 'locus_tag', 'product', 'context', 'recoding_candidate']);
+    cols.push('transl_table');
     return cols;
   }
-  function resultsCells(h, includeAnnotation) {
+  function resultsCells(h, includeAnnotation, translTable) {
     var cells = [
       h.id == null ? '' : h.id,
       h.seqId, h.start, h.end, h.strand, h.frame, h.codon, h.name
@@ -198,6 +203,7 @@
       cells.push(h.context == null ? '' : h.context);
       cells.push(h.recodingCandidate ? 'yes' : '');
     }
+    cells.push(translTable == null ? '' : translTable);
     return cells;
   }
 
@@ -217,9 +223,10 @@
   function toCSV(hits, options) {
     options = options || {};
     var ann = !!options.includeAnnotation;
+    var tbl = options.tableId == null ? '' : options.tableId;
     hits = hits || [];
-    var rows = hits.map(function (h) { return resultsCells(h, ann); });
-    return delimited(resultsHeader(ann), rows, ',', csvEscape, '\r\n');
+    var rows = hits.map(function (h) { return resultsCells(h, ann, tbl); });
+    return delimited(resultsHeader(ann, tbl), rows, ',', csvEscape, '\r\n');
   }
 
   /** hits -> TSV text. Same columns/threading as toCSV; tab-separated, LF lines
@@ -227,21 +234,23 @@
   function toTSV(hits, options) {
     options = options || {};
     var ann = !!options.includeAnnotation;
+    var tbl = options.tableId == null ? '' : options.tableId;
     hits = hits || [];
-    var rows = hits.map(function (h) { return resultsCells(h, ann); });
-    return delimited(resultsHeader(ann), rows, '\t', tsvEscape, '\n') + '\n';
+    var rows = hits.map(function (h) { return resultsCells(h, ann, tbl); });
+    return delimited(resultsHeader(ann, tbl), rows, '\t', tsvEscape, '\n') + '\n';
   }
 
   /** hits -> GitHub-flavoured Markdown table. Same columns/threading as toCSV. */
   function toMarkdown(hits, options) {
     options = options || {};
     var ann = !!options.includeAnnotation;
+    var tbl = options.tableId == null ? '' : options.tableId;
     hits = hits || [];
-    var header = resultsHeader(ann);
+    var header = resultsHeader(ann, tbl);
     var lines = ['| ' + header.map(mdEscape).join(' | ') + ' |'];
     lines.push('| ' + header.map(function () { return '---'; }).join(' | ') + ' |');
     for (var i = 0; i < hits.length; i++) {
-      lines.push('| ' + resultsCells(hits[i], ann).map(mdEscape).join(' | ') + ' |');
+      lines.push('| ' + resultsCells(hits[i], ann, tbl).map(mdEscape).join(' | ') + ' |');
     }
     return lines.join('\n') + '\n';
   }
@@ -627,8 +636,9 @@
     var sheets = [{ name: 'Summary', header: true, rows: sumRows }];
 
     // --- Stop codons sheet: full results table (same columns as CSV) ---
-    var stopRows = [resultsHeader(ann)];
-    for (var i = 0; i < hits.length; i++) stopRows.push(resultsCells(hits[i], ann));
+    var wbTableId = (prov.translationTable && prov.translationTable.id != null) ? prov.translationTable.id : '';
+    var stopRows = [resultsHeader(ann, wbTableId)];
+    for (var i = 0; i < hits.length; i++) stopRows.push(resultsCells(hits[i], ann, wbTableId));
     sheets.push({ name: 'Stop codons', header: true, rows: stopRows });
 
     // --- Per-gene sheet (only when a per-gene summary exists) ---

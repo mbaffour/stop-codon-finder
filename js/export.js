@@ -45,28 +45,65 @@
 
   function signedFrame(h) { return (h.strand === '-' ? '-' : '+') + h.frame; }
 
+  // Column-9 attribute string shared by both the single-interval case and the
+  // two-part origin-wrapping case (SCF-3), so a wrapping hit's two rows carry
+  // byte-identical attributes (same ID, same everything else). `context` is
+  // only emitted when non-empty (SCF-4) and `transl_table` is only emitted
+  // when the caller supplied one (SCF-1), so this stays a no-op for callers
+  // that don't pass it.
+  function hitAttrs(h, id, tableId) {
+    var attrs = 'ID=' + gffEnc(id) +
+      ';Name=' + gffEnc(h.codon) +
+      ';codon=' + gffEnc(h.codon) +
+      ';frame=' + gffEnc(signedFrame(h));
+    if (h.context) attrs += ';context=' + gffEnc(h.context);
+    if (h.geneName) attrs += ';gene=' + gffEnc(h.geneName);
+    if (h.locusTag) attrs += ';locus_tag=' + gffEnc(h.locusTag);
+    if (h.name) attrs += ';stop_name=' + gffEnc(h.name);
+    if (tableId != null) attrs += ';transl_table=' + gffEnc(tableId);
+    return attrs;
+  }
+
   /**
    * hits + records -> GFF3 text.
-   * - Standalone stop codons: the phase column (col 8) is ALWAYS 0 (phase is
-   *   meaningless for an isolated 3 bp feature); the reading frame is carried in
-   *   the `frame` attribute instead, never in the phase column.
+   * - Standalone stop codons: the phase column (col 8) is `.` (GFF3 only
+   *   requires a phase for CDS features; this is not one). The reading frame
+   *   is carried in the `frame` attribute instead, never in the phase column.
    * - Origin-wrapping hits (end < start on a circular replicon) cannot be a
-   *   single 1-based interval and are omitted with a trailing comment.
+   *   single 1-based interval, so each is split into two rows sharing one
+   *   `ID` — one covering `start..<replicon length>`, one covering `1..end` —
+   *   which is the standard INSDC/GFF3 convention for origin-spanning
+   *   features (mirrors how a `join(3981..5386,1..136)` GenBank location is
+   *   represented). The circular landmark `region` feature (Is_circular=true)
+   *   already emitted below makes this interpretable by GFF3-aware tools.
+   * - options.tableId / options.tableName (SCF-1): when given, a
+   *   `# genetic code: table N — <name>` comment is emitted near the top and
+   *   every feature gets a `transl_table=<id>` attribute, so two GFF3 files
+   *   from the same FASTA under different tables are never textually
+   *   indistinguishable in provenance.
    */
   function toGFF3(hits, records, options) {
     options = options || {};
     hits = hits || [];
     records = records || [];
+    var tableId = options.tableId != null ? options.tableId : null;
+    var tableName = options.tableName || null;
+
+    var lenById = {};
+    records.forEach(function (r) { if (r && r.seq) lenById[r.id] = r.seq.length; });
 
     var lines = ['##gff-version 3'];
+    if (tableId != null) {
+      lines.push('# genetic code: table ' + tableId + (tableName ? ' — ' + tableName : ''));
+    }
     records.forEach(function (r) {
-      if (r && r.seq) lines.push('##sequence-region ' + r.id + ' 1 ' + r.seq.length);
+      if (r && r.seq) lines.push('##sequence-region ' + gffEnc(r.id) + ' 1 ' + r.seq.length);
     });
     // Circular topology is expressed with a landmark `region` feature carrying
     // Is_circular=true (the GFF3-spec-sanctioned representation).
     records.forEach(function (r) {
       if (r && r.circular) {
-        lines.push([r.id, 'StopCodonFinder', 'region', 1, r.seq.length, '.', '+', '.',
+        lines.push([gffEnc(r.id), 'StopCodonFinder', 'region', 1, r.seq.length, '.', '+', '.',
           'ID=region_' + gffEnc(r.id) + ';Is_circular=true'].join('\t'));
       }
     });
@@ -74,19 +111,20 @@
     var wrapped = 0;
     for (var i = 0; i < hits.length; i++) {
       var h = hits[i];
-      if (h.end < h.start) { wrapped++; continue; } // origin-wrapping: not a single interval
-      var attrs = 'ID=' + gffEnc(h.id == null ? ('stop_' + (i + 1)) : h.id) +
-        ';Name=' + gffEnc(h.codon) +
-        ';codon=' + gffEnc(h.codon) +
-        ';frame=' + gffEnc(signedFrame(h)) +
-        ';context=' + gffEnc(h.context == null ? '' : h.context);
-      if (h.geneName) attrs += ';gene=' + gffEnc(h.geneName);
-      if (h.locusTag) attrs += ';locus_tag=' + gffEnc(h.locusTag);
-      if (h.name) attrs += ';stop_name=' + gffEnc(h.name);
-      lines.push([h.seqId, 'StopCodonFinder', 'stop_codon', h.start, h.end, '.', h.strand, '0', attrs].join('\t'));
+      var id = h.id == null ? ('stop_' + (i + 1)) : h.id;
+      var attrs = hitAttrs(h, id, tableId);
+      var seqIdCol = gffEnc(h.seqId);
+      if (h.end < h.start) {
+        wrapped++;
+        var recLen = lenById[h.seqId] != null ? lenById[h.seqId] : h.start;
+        lines.push([seqIdCol, 'StopCodonFinder', 'stop_codon', h.start, recLen, '.', h.strand, '.', attrs].join('\t'));
+        lines.push([seqIdCol, 'StopCodonFinder', 'stop_codon', 1, h.end, '.', h.strand, '.', attrs].join('\t'));
+        continue;
+      }
+      lines.push([seqIdCol, 'StopCodonFinder', 'stop_codon', h.start, h.end, '.', h.strand, '.', attrs].join('\t'));
     }
     if (wrapped) {
-      lines.push('# ' + wrapped + ' origin-wrapping stop codon(s) omitted (cannot be a single 1-based GFF3 interval).');
+      lines.push('# ' + wrapped + ' origin-wrapping stop codon(s) emitted as two-part features sharing one ID.');
     }
     return lines.join('\n') + '\n';
   }
@@ -116,10 +154,16 @@
   /**
    * hits -> BED text. BED is 0-based, half-open: chromStart = start - 1,
    * chromEnd = end (delegated to CodonScanner.coords.toBed so the off-by-one is
-   * owned in ONE place). Wrapping hits (toBed -> null) are skipped.
+   * owned in ONE place).
    *   BED6:  chrom start end name score strand
    *   BED9:  + thickStart thickEnd itemRgb   (options.bed9, colored by codon)
    * name defaults to the stable hit id, falling back to codon_strand.
+   * Origin-wrapping hits (toBed -> null) are split into two same-`name` rows
+   * (SCF-3), one covering `start..<replicon length>` and one covering
+   * `1..end`, using options.records to look up each replicon's length —
+   * mirroring the two-part GFF3 features toGFF3 emits for the same hits.
+   * options.tableId / options.tableName (SCF-1): when given, a
+   * `# genetic code: table N — <name>` comment is emitted near the top.
    */
   function toBED(hits, options) {
     options = options || {};
@@ -130,20 +174,38 @@
     var coords = (global.CodonScanner && global.CodonScanner.coords) || {
       toBed: function (h) { return h.end < h.start ? null : { chromStart: h.start - 1, chromEnd: h.end }; }
     };
+    var tableId = options.tableId != null ? options.tableId : null;
+    var tableName = options.tableName || null;
+    var lenById = {};
+    (options.records || []).forEach(function (r) { if (r && r.seq) lenById[r.id] = r.seq.length; });
 
     var lines = [];
+    if (tableId != null) {
+      lines.push('# genetic code: table ' + tableId + (tableName ? ' — ' + tableName : ''));
+    }
     if (bed9) lines.push('track name="StopCodonFinder stops" itemRgb="On"');
     var wrapped = 0;
     for (var i = 0; i < hits.length; i++) {
       var h = hits[i];
-      var b = coords.toBed(h);
-      if (!b) { wrapped++; continue; }
       var name = (h.id != null && h.id !== '') ? h.id : (h.codon + '_' + (h.strand === '-' ? 'minus' : 'plus'));
+      var b = coords.toBed(h);
+      if (!b) {
+        wrapped++;
+        var recLen = lenById[h.seqId] != null ? lenById[h.seqId] : h.start;
+        var part1 = { chromStart: h.start - 1, chromEnd: recLen };
+        var part2 = { chromStart: 0, chromEnd: h.end };
+        [part1, part2].forEach(function (p) {
+          var row = [h.seqId, p.chromStart, p.chromEnd, name, 0, h.strand];
+          if (bed9) row.push(p.chromStart, p.chromEnd, codonRgb(h.codon, stops, palette));
+          lines.push(row.join('\t'));
+        });
+        continue;
+      }
       var row = [h.seqId, b.chromStart, b.chromEnd, name, 0, h.strand];
       if (bed9) row.push(b.chromStart, b.chromEnd, codonRgb(h.codon, stops, palette));
       lines.push(row.join('\t'));
     }
-    if (wrapped) lines.push('# ' + wrapped + ' origin-wrapping stop codon(s) omitted.');
+    if (wrapped) lines.push('# ' + wrapped + ' origin-wrapping stop codon(s) emitted as two-part features sharing one name.');
     return lines.join('\n') + '\n';
   }
 
