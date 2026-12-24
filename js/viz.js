@@ -292,11 +292,16 @@
   function circularArcs(features, recId, L) {
     var mine = (features || []).filter(function (f) { return f.seqId === recId; });
     var coding = mine.filter(function (f) { return f.type === 'CDS' || f.type === 'ORF'; });
+    // Keyed lookups, not gene-by-gene comparison: a bacterial genome has thousands.
+    var tags = new Set(), names = new Set(), spans = new Set();
+    coding.forEach(function (c) {
+      tags.add(c.strand + c.locusTag);
+      names.add(c.strand + c.name);
+      spans.add(c.strand + c.start + '-' + c.end);
+    });
     var shadowed = function (g) {
-      return coding.some(function (c) {
-        return c.strand === g.strand && ((g.locusTag && c.locusTag === g.locusTag) ||
-          (g.name && c.name === g.name) || (c.start === g.start && c.end === g.end));
-      });
+      return (g.locusTag && tags.has(g.strand + g.locusTag)) || (g.name && names.has(g.strand + g.name)) ||
+        spans.has(g.strand + g.start + '-' + g.end);
     };
     var feats = coding.concat(mine.filter(function (f) { return f.type === 'gene' && !shadowed(f); }));
     feats.sort(function (a, b) { return a.start - b.start || b.end - a.end; });
@@ -311,6 +316,10 @@
           return used.some(function (u) { return s.start <= u.end && s.end >= u.start; });
         });
       };
+      // Genes come in order of start, so what ended before this one cannot clash again.
+      for (var k = 0; k < lanes.length; k++) {
+        lanes[k] = lanes[k].filter(function (u) { return u.end >= f.start; });
+      }
       while (lane < MAX_BANDS - 1 && lanes[lane] && clash(lanes[lane])) lane++;
       lanes[lane] = (lanes[lane] || []).concat(segs);
       segs.forEach(function (s) {
