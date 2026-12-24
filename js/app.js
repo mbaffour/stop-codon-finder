@@ -1121,7 +1121,7 @@
           '" height="2" style="fill:var(--border)"/>');
       }
       var topY = marginTop + chartH - d.total * scale;
-      parts.push('<text x="' + (x + barW / 2).toFixed(1) + '" y="' + Math.max(topY - 6, marginTop + 10).toFixed(1) +
+      parts.push('<text x="' + (x + barW / 2).toFixed(1) + '" y="' + (topY - 6).toFixed(1) +
         '" text-anchor="middle" font-size="11" style="fill:var(--text-muted)">' + d.total + '</text>');
       parts.push('<text x="' + (x + barW / 2).toFixed(1) + '" y="' + (marginTop + chartH + 20) +
         '" text-anchor="middle" font-size="12" font-weight="600" style="fill:var(--text)">' + key + '</text>');
