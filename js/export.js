@@ -286,11 +286,53 @@
     return out.join('\n') + (out.length ? '\n' : '');
   }
 
+  // /transl_except amino acids as one-letter codes.
+  var AA3 = { Ala: 'A', Arg: 'R', Asn: 'N', Asp: 'D', Cys: 'C', Gln: 'Q', Glu: 'E', Gly: 'G', His: 'H',
+    Ile: 'I', Leu: 'L', Lys: 'K', Met: 'M', Phe: 'F', Pro: 'P', Ser: 'S', Thr: 'T', Trp: 'W', Tyr: 'Y',
+    Val: 'V', Sec: 'U', Pyl: 'O' };
+
+  // Forward coordinate of each base of featureCodingSeq, in the same order.
+  function codingPositions(feat, rec) {
+    var ordered = (feat.orderedSegments && feat.orderedSegments.length) ? feat.orderedSegments
+      : feat.segments.slice().sort(function (a, b) { return feat.strand === '-' ? b.start - a.start : a.start - b.start; });
+    var pos = [];
+    for (var i = 0; i < ordered.length; i++) {
+      var a = Math.max(1, ordered[i].start), b = Math.min(rec.seq.length, ordered[i].end);
+      for (var k = 0; k <= b - a; k++) pos.push(feat.strand === '-' ? b - k : a + k);
+    }
+    return pos;
+  }
+
+  // What the ribosome does that a codon table does not say: a complete gene's
+  // alternative start codon is read as Met, and /transl_except residues
+  // (selenocysteine U, pyrrolysine O, ...) replace the table's reading.
+  function applyBiology(prot, seq, feat, rec, tableId) {
+    var phase = (feat.phase === 1 || feat.phase === 2) ? feat.phase : 0;
+    var aa = prot.split('');
+    if (!phase && !feat.partial5 && !feat.noStart && aa.length &&
+        global.CodonTables.get(tableId).allStarts.indexOf(seq.substr(0, 3)) !== -1) {
+      aa[0] = 'M';
+    }
+    var te = feat.translExcept || [];
+    var pos = te.length ? codingPositions(feat, rec) : [];
+    for (var i = 0; i < te.length; i++) {
+      var letter = AA3[te[i].aa];
+      if (!letter) continue;
+      for (var p = 0; p < pos.length; p++) {
+        if (pos[p] < te[i].start || pos[p] > te[i].end) continue;
+        var idx = Math.floor((p - phase) / 3);
+        if (idx >= 0 && idx < aa.length) aa[idx] = letter;
+        break;
+      }
+    }
+    return aa.join('');
+  }
+
   // Translate a 5'->3' coding string with the given NCBI table id, honoring a
   // leading phase (0/1/2, bases to skip before the first codon). One trailing
   // stop '*' is removed (it is the terminator, not part of the protein);
   // internal stops are kept as '*' because they are biologically informative.
-  function translateSeq(seq, tableId, phase) {
+  function translateSeq(seq, tableId, phase, keepStop) {
     if (!global.CodonTables) return '';
     var t = global.CodonTables.get(tableId);
     var start = (phase === 1 || phase === 2) ? phase : 0;
@@ -298,7 +340,7 @@
     for (var i = start; i + 3 <= seq.length; i += 3) {
       aa.push(t.translate(seq.substr(i, 3)));
     }
-    if (aa.length && aa[aa.length - 1] === '*') aa.pop();
+    if (!keepStop && aa.length && aa[aa.length - 1] === '*') aa.pop();
     return aa.join('');
   }
 
@@ -318,7 +360,7 @@
       if (!seq) return;
       // Per-feature /transl_table wins over the global run table.
       var tid = (f.translTable != null) ? f.translTable : defaultTable;
-      var prot = translateSeq(seq, tid, f.phase);
+      var prot = applyBiology(translateSeq(seq, tid, f.phase, true), seq, f, rec, tid).replace(/\*$/, '');
       if (!prot) return;
       out.push('>' + defline(f) + ' table=' + tid + '\n' + wrapSeq(prot, width));
     });

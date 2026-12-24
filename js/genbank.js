@@ -322,6 +322,7 @@
         locusTag: quals.locus_tag !== undefined ? quals.locus_tag : null,
         product: quals.product !== undefined ? quals.product : null,
         proteinId: quals.protein_id !== undefined ? quals.protein_id : null,
+        translation: quals.translation !== undefined ? quals.translation.replace(/\s+/g, '') : null,
         translTable: quals.transl_table !== undefined ? parseInt(quals.transl_table, 10) : null,
         // /codon_start (1/2/3) -> phase (0/1/2): bases to skip at the 5' end to
         // reach the first codon. Only meaningful for CDS; the analog of GFF3

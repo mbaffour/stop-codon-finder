@@ -124,6 +124,7 @@
               parent: null,
               partial5: false,
               partial3: false,
+              noStart: !requireStart,
               lengthNt: lengthNt
             });
           }
