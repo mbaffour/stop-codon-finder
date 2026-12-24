@@ -28,5 +28,24 @@ export default ({ test, same, run, proteins, rc, rep }) => {
         (strand === '+' ? 'end_range=66,.' : 'end_range=' + b + ',.')]]);
       same(got, strand === '+' ? ['M', null] : ['V', 'TAA']);
     });
+    // Prodigal: left digit = low coordinate, right digit = high coordinate.
+    test(`STO-V2-01 (${strand}): Prodigal's partial=10/01/11/00 is read by coordinate, not by strand`, async () => {
+      const flag = async (d) => one(strand, `;partial=${d};start_type=Edge;rbs_motif=None`);
+      same(await flag('00'), ['M', 'TAA'], '00');
+      same(await flag('11'), ['V', null], '11');
+      same(await flag('10'), strand === '+' ? ['V', 'TAA'] : ['M', null], '10');
+      same(await flag('01'), strand === '+' ? ['M', null] : ['V', 'TAA'], '01');
+    });
+    test(`STO-V2-01 (${strand}): a GTF CDS marked partial "true" is open at both ends`, async () => {
+      const seq = strand === '+' ? plus : rc(plus);
+      const [a, b] = strand === '+' ? [1, 66] : [seq.length - 65, seq.length];
+      const gtf = (x) => run(['>c\n' + seq, row('c', 'x', 'CDS', a, b, '.', strand, 0, 'gene_id "g"; transcript_id "t";' + x)]);
+      const got = async (x) => { const r = await gtf(x); return [proteins(r)[0][0], r.genes[0].terminatorCodon]; };
+      same([await got(''), await got(' partial "true";')], [['M', 'TAA'], ['V', null]]);
+    });
   }
+  test('STO-V2-01: a stop inside the annotated range of a truncated gene is still its terminator', async () => {
+    const r = await run(['>c\n' + plus, '##gff-version 3\n' + row('c', 'x', 'CDS', 1, 69, '.', '+', 0, 'ID=p;partial=11')]);
+    same([proteins(r)[0][0], r.genes[0].terminatorCodon], ['V', 'TAA']);
+  });
 };
