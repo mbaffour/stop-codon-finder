@@ -249,9 +249,14 @@
     var bacterialLike = /chloroplast|plastid|cyanobacter|\bbacteri|archae|\bphage\b|endosymbiont|candidatus|escherichia|\be\.?\s*coli\b|\bcoli\b|salmonella|bacillus|pseudomonas|streptococc|staphylococc|klebsiella|mycobacter|\bvibrio\b|clostridi/.test(s);
 
     // 1) Mitochondrial genomes. A nuclear gene whose product works in the
-    //    mitochondrion uses the nuclear code, so it is not one of these.
-    var nuclear = /nuclear gene|nuclear[- ]encoded|encoding mitochondrial/.test(s);
-    var organelle = /mitochondrion|mitochondria\b|mitochondrial (genome|dna|chromosome)|;\s*mitochondrial|mitochondrial,? complete/.test(s);
+    //    mitochondrion uses the nuclear code, so it is not one of these. GenBank's
+    //    "mitochondrial gene encoding mitochondrial protein" is in the organelle;
+    //    "mitochondrial DNA polymerase" and "mitochondrial, complete cds" may not be.
+    var inOrganelle = /mitochondrial genes? (encoding|for) mitochondrial/g;
+    var nuclear = /nuclear gene|nuclear[- ]encoded|encoding mitochondrial/.test(s.replace(inOrganelle, ' '));
+    var organelle = s.search(inOrganelle) !== -1 ||
+      /mitochondrion|mitochondria\b|mitochondrial (genome(?! maintenance)|chromosome)|;\s*mitochondrial|mitochondrial,? complete(?! cds)/.test(s) ||
+      /mitochondrial dna(?![- ](directed|binding|polymerase|helicase|ligase|primase|topoisomerase|repair|replication))/.test(s);
     if (!nuclear && organelle) {
       // Protozoan parasites, and anything that mentions a host, are not placed
       // by the other names in the text: ask.

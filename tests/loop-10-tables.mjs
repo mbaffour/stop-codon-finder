@@ -79,4 +79,26 @@ export default ({ test, same, ctx, fs, path, here, assert }) => {
       ['Nematoda mitochondrion', 5],
     ]) same(CodonTables.organismToTable(text), want, text);
   });
+  test('STO-R3-01: a "mitochondrial gene encoding mitochondrial protein" is read with the mitochondrial code', () => {
+    for (const [text, want] of [
+      ['Homo sapiens cytochrome b (cytb) gene, mitochondrial gene encoding mitochondrial protein, complete cds', 2],
+      ['Drosophila melanogaster (COI) gene, mitochondrial gene encoding mitochondrial protein, partial cds', 5],
+      ['Homo sapiens (ND1) and (ND2) genes, mitochondrial genes encoding mitochondrial proteins, complete cds', 2],
+      ['Homo sapiens (CYTB) gene, complete cds; mitochondrial gene for mitochondrial product', 2],
+      ['Homo sapiens isolate X cytochrome b (CYTB) gene, partial cds; mitochondrial', 2],
+      ['Homo sapiens mitochondrial DNA, complete genome', 2],
+      ['Homo sapiens frataxin (FXN), mRNA; nuclear gene for mitochondrial product', 1],
+      ['Homo sapiens MRPL3 gene, nuclear gene encoding mitochondrial protein, complete cds', 1],
+    ]) same(CodonTables.organismToTable(text), want, text);
+  });
+  test('STO-R1-09: a nuclear gene for a mitochondrial protein does not select a mitochondrial code', () => {
+    for (const text of [
+      'Homo sapiens superoxide dismutase 2, mitochondrial, complete cds',
+      'Homo sapiens mitochondrial DNA polymerase gamma mRNA, complete cds',
+      'Drosophila melanogaster aconitase, mitochondrial, complete cds',
+      'Saccharomyces cerevisiae mitochondrial DNA polymerase catalytic subunit mRNA',
+      'Rattus norvegicus mitochondrial genome maintenance exonuclease 1 mRNA',
+      'Homo sapiens mitochondrial DNA-directed RNA polymerase mRNA',
+    ]) same(CodonTables.organismToTable(text), null, text);
+  });
 };
