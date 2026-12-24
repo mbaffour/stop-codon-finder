@@ -122,12 +122,15 @@
 
     for (var h = 0; h < hits.length; h++) {
       var hit = hits[h];
-      if (hit.context === 'cds-internal-inframe') {
-        var keyI = hit.featureUid != null ? hit.featureUid : hit.featureId;
-        if (keyI == null) continue;
-        var rowI = byId[keyI];
+      // Premature stops are credited to every CDS they cut short, including
+      // those whose hit row is another gene's terminator.
+      var internal = hit.internalFeatureUids || (hit.context !== 'cds-internal-inframe' ? [] :
+        [hit.featureUid != null ? hit.featureUid : hit.featureId]);
+      for (var ii = 0; ii < internal.length; ii++) {
+        var rowI = byId[internal[ii]];
         if (rowI) rowI.internalStops++;
-      } else if (hit.context === 'cds-terminator') {
+      }
+      if (hit.context === 'cds-terminator') {
         // A single terminator hit can terminate SEVERAL co-terminal CDS that
         // genuinely share one stop codon (e.g. phiX174 A/A*, lambda S105/S107);
         // annotate records every one on hit.terminatorFeatureIds. Credit them
@@ -418,7 +421,8 @@
     }
     // Internal join keys and scratch fields are not part of the export schema.
     return JSON.stringify(doc, function (k, v) {
-      return (k === 'featureUid' || k === 'terminatorFeatureUids' || k === '_rpos') ? undefined : v;
+      return (k === 'featureUid' || k === 'terminatorFeatureUids' || k === 'internalFeatureUids' ||
+        k === '_rpos') ? undefined : v;
     }, 2);
   }
 

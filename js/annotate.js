@@ -408,81 +408,88 @@
       recodingCandidate: false, recodedAA: null, terminatorFeatureIds: null
     };
 
-    // Precedence 1: terminator, as decided by assignTerminators (authoritative):
-    // this hit is a terminator iff one, or several co-terminal, CDS/ORF claimed
-    // it as the stop at their true 3' end.
-    var claimants = termMap && termMap.get(hit);
-    if (claimants && claimants.length) {
-      // Name the hit after the most specific claiming feature.
-      var tf = claimants[0];
-      for (var ci = 1; ci < claimants.length; ci++) tf = moreSpecific(claimants[ci], tf);
-      result.context = (tf.type === 'ORF') ? 'orf-terminator' : 'cds-terminator';
-      applyName(result, tf);
-      result.inFrame = true;
-        // Genuine CO-TERMINAL genes share ONE stop codon (one terminator hit).
-        // Record every CDS/ORF this single hit terminates so the per-gene summary
-        // credits each of them; the common single-claimant case keeps just
-        // featureId (terminatorFeatureIds stays null).
-        if (claimants.length > 1) {
-          result.terminatorFeatureUids = claimants.map(uidOf);
-          var ids = [];
-          for (var cj = 0; cj < claimants.length; cj++) {
-            var fid = claimants[cj].id || claimants[cj].locusTag || claimants[cj].name;
-            if (fid != null && ids.indexOf(fid) === -1) ids.push(fid);
-          }
-          if (ids.length > 1) result.terminatorFeatureIds = ids;
-        }
-      return result;
-    }
-
     var group = index.groups[keyOf(hit.seqId, hit.strand)];
-    if (!group) return result;
-
     // Features sharing at least one base with the hit (two queries for a hit
     // that wraps the origin).
-    var segs = he < hs
+    var segs = !group ? [] : he < hs
       ? querySegments(group, hs, Infinity).concat(querySegments(group, 0, he))
       : querySegments(group, hs, he);
     var overlapping = [];
     for (var o = 0; o < segs.length; o++) {
       if (overlapping.indexOf(segs[o].feat) === -1) overlapping.push(segs[o].feat);
     }
-    if (!overlapping.length) return result; // intergenic
 
-    // Precedence 2/3: inside a CDS/ORF -> in/out of frame.
-    var bestCds = null;
+    // Every CDS/ORF is judged on its own frame, genetic code and /transl_except:
+    // one triplet can end one gene, be a premature stop in a second, a recoded
+    // codon in a third and out of frame in a fourth.
+    var claimants = (termMap && termMap.get(hit)) || [];
+    var coding = null, premature = [], recoded = null, recodedAA = null;
     for (var c = 0; c < overlapping.length; c++) {
       var fc = overlapping[c];
-      if (fc.type === 'CDS' || fc.type === 'ORF') bestCds = moreSpecific(fc, bestCds);
-    }
-    if (bestCds) {
-      var inFrame = inReadingFrame(bestCds, hit);
-      result.inFrame = inFrame;
-      applyName(result, bestCds);
-      if (!inFrame) {
-        result.context = 'cds-internal-outframe';
-        return result;
-      }
-      // In-frame internal stop inside a CDS. Three sub-cases, in priority:
-      //  (a) a GenBank /transl_except at this position -> a KNOWN recoding
-      //      (selenocysteine TGA->Sec, pyrrolysine TAG->Pyl): NOT a premature
-      //      stop. Classify 'cds-recoded' so it is excluded from pseudogene
-      //      counts and the readthrough-candidate list.
-      //  (b) the codon is not a stop in the feature's OWN genetic code (e.g. a
-      //      TGA inside a transl_table=4 CDS = Trp): also 'cds-recoded'.
-      //  (c) otherwise a genuine in-frame internal stop -> keep the existing
-      //      'cds-internal-inframe' context but flag it as a candidate for
-      //      readthrough / selenocysteine / programmed frameshift / annotation
-      //      or sequencing artifact, so the UI can reframe it (not "broken gene").
-      var known = (bestCds.type === 'CDS') ? knownRecoding(bestCds, hs, he) : null;
-      if (known) {
-        result.context = 'cds-recoded';
-        result.recodedAA = known;
-      } else if (bestCds.type === 'CDS' && !isStopInFeature(bestCds, hit.codon, ctx)) {
-        result.context = 'cds-recoded';
+      if (fc.type !== 'CDS' && fc.type !== 'ORF') continue;
+      coding = moreSpecific(fc, coding);
+      if (claimants.indexOf(fc) !== -1 || !inReadingFrame(fc, hit)) continue;
+      // A GenBank /transl_except here is a KNOWN recoding (selenocysteine,
+      // pyrrolysine); a codon that is not a stop in the feature's OWN code
+      // (e.g. TGA in a transl_table=4 CDS) is recoded too.
+      var known = (fc.type === 'CDS') ? knownRecoding(fc, hs, he) : null;
+      if (known || (fc.type === 'CDS' && !isStopInFeature(fc, hit.codon, ctx))) {
+        if (moreSpecific(fc, recoded) === fc) { recoded = fc; recodedAA = known; }
       } else {
+        premature.push(fc);
+      }
+    }
+    // Every gene this stop cuts short, whatever context the hit row ends up with.
+    if (premature.length) result.internalFeatureUids = premature.map(uidOf);
+
+    // The hit has one row, so one context: terminator, then in-frame internal
+    // stop, then recoded, then out of frame.
+    // Precedence 1: terminator, as decided by assignTerminators (authoritative):
+    // this hit is a terminator iff one, or several co-terminal, CDS/ORF claimed
+    // it as the stop at their true 3' end.
+    if (claimants.length) {
+      // Name the hit after the most specific claiming feature.
+      var tf = claimants[0];
+      for (var ci = 1; ci < claimants.length; ci++) tf = moreSpecific(claimants[ci], tf);
+      result.context = (tf.type === 'ORF') ? 'orf-terminator' : 'cds-terminator';
+      applyName(result, tf);
+      result.inFrame = true;
+      // Genuine CO-TERMINAL genes share ONE stop codon (one terminator hit).
+      // Record every CDS/ORF this single hit terminates so the per-gene summary
+      // credits each of them; the common single-claimant case keeps just
+      // featureId (terminatorFeatureIds stays null).
+      if (claimants.length > 1) {
+        result.terminatorFeatureUids = claimants.map(uidOf);
+        var ids = [];
+        for (var cj = 0; cj < claimants.length; cj++) {
+          var fid = claimants[cj].id || claimants[cj].locusTag || claimants[cj].name;
+          if (fid != null && ids.indexOf(fid) === -1) ids.push(fid);
+        }
+        if (ids.length > 1) result.terminatorFeatureIds = ids;
+      }
+      return result;
+    }
+
+    if (!overlapping.length) return result; // intergenic
+
+    // Precedence 2/3: inside a CDS/ORF. 'cds-internal-inframe' is a genuine
+    // premature stop, flagged as a candidate for readthrough / selenocysteine /
+    // frameshift / annotation or sequencing artifact.
+    if (coding) {
+      if (premature.length) {
         result.context = 'cds-internal-inframe';
         result.recodingCandidate = true;
+        result.inFrame = true;
+        applyName(result, premature.reduce(function (m, f) { return moreSpecific(f, m); }, null));
+      } else if (recoded) {
+        result.context = 'cds-recoded';
+        result.recodedAA = recodedAA;
+        result.inFrame = true;
+        applyName(result, recoded);
+      } else {
+        result.context = 'cds-internal-outframe';
+        result.inFrame = false;
+        applyName(result, coding);
       }
       return result;
     }
@@ -563,6 +570,7 @@
             // CDS); leave every other hit's shape unchanged (no new export field).
             if (c.terminatorFeatureIds) h.terminatorFeatureIds = c.terminatorFeatureIds;
             if (c.terminatorFeatureUids) h.terminatorFeatureUids = c.terminatorFeatureUids;
+            if (c.internalFeatureUids) h.internalFeatureUids = c.internalFeatureUids;
           }
           onProgress({ done: i, total: total });
           if (i >= total) { resolve(); return; }
