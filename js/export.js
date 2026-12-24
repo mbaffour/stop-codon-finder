@@ -96,6 +96,7 @@
     if (tableId != null) {
       lines.push('# genetic code: table ' + tableId + (tableName ? ' — ' + tableName : ''));
     }
+    if (options.scope) lines.push('# scope: ' + options.scope);
     records.forEach(function (r) {
       if (r && r.seq) lines.push('##sequence-region ' + gffEnc(r.id) + ' 1 ' + r.seq.length);
     });
@@ -183,6 +184,7 @@
     if (tableId != null) {
       lines.push('# genetic code: table ' + tableId + (tableName ? ' — ' + tableName : ''));
     }
+    if (options.scope) lines.push('# scope: ' + options.scope);
     if (bed9) lines.push('track name="StopCodonFinder stops" itemRgb="On"');
     var wrapped = 0;
     for (var i = 0; i < hits.length; i++) {

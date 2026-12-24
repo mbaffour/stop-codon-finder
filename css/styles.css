@@ -1245,3 +1245,11 @@ h2 .help, h3 .help, .setting-label .help, .stat-label .help { vertical-align: mi
   white-space: pre-wrap; word-break: break-word; color: var(--text);
 }
 .ext-links { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 6px 0; font-size: 0.84rem; }
+
+/* -------- Scan result line by the files; message by the charts ------------- */
+.load-result { margin: 12px 0 0; font-weight: 600; }
+.viz-message {
+  position: sticky; top: 8px; z-index: 5; margin: 8px 0; padding: 8px 12px;
+  background: var(--bg-subtle); border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  font-size: 0.86rem;
+}

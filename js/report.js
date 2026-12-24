@@ -201,13 +201,14 @@
   // CSV/TSV/Markdown export carries the genetic code it was generated under —
   // two exports of the same FASTA under different tables can otherwise differ
   // in their stop set while being textually indistinguishable in provenance.
-  function resultsHeader(includeAnnotation, translTable) {
+  function resultsHeader(includeAnnotation, translTable, scope) {
     var cols = ['stop_id', 'seq_id', 'start', 'end', 'strand', 'frame', 'codon', 'name'];
     if (includeAnnotation) cols = cols.concat(['gene', 'locus_tag', 'product', 'context', 'recoding_candidate']);
+    if (scope) cols.push('export_scope');
     cols.push('transl_table');
     return cols;
   }
-  function resultsCells(h, includeAnnotation, translTable) {
+  function resultsCells(h, includeAnnotation, translTable, scope) {
     var cells = [
       h.id == null ? '' : h.id,
       h.seqId, h.start, h.end, h.strand, h.frame, h.codon, h.name
@@ -219,6 +220,7 @@
       cells.push(h.context == null ? '' : h.context);
       cells.push(h.recodingCandidate ? 'yes' : '');
     }
+    if (scope) cells.push(scope);
     cells.push(translTable == null ? '' : translTable);
     return cells;
   }
@@ -241,8 +243,8 @@
     var ann = !!options.includeAnnotation;
     var tbl = options.tableId == null ? '' : options.tableId;
     hits = hits || [];
-    var rows = hits.map(function (h) { return resultsCells(h, ann, tbl); });
-    return delimited(resultsHeader(ann, tbl), rows, ',', csvEscape, '\r\n');
+    var rows = hits.map(function (h) { return resultsCells(h, ann, tbl, options.scope); });
+    return delimited(resultsHeader(ann, tbl, options.scope), rows, ',', csvEscape, '\r\n');
   }
 
   /** hits -> TSV text. Same columns/threading as toCSV; tab-separated, LF lines
@@ -252,8 +254,8 @@
     var ann = !!options.includeAnnotation;
     var tbl = options.tableId == null ? '' : options.tableId;
     hits = hits || [];
-    var rows = hits.map(function (h) { return resultsCells(h, ann, tbl); });
-    return delimited(resultsHeader(ann, tbl), rows, '\t', tsvEscape, '\n') + '\n';
+    var rows = hits.map(function (h) { return resultsCells(h, ann, tbl, options.scope); });
+    return delimited(resultsHeader(ann, tbl, options.scope), rows, '\t', tsvEscape, '\n') + '\n';
   }
 
   /** hits -> GitHub-flavoured Markdown table. Same columns/threading as toCSV. */
@@ -262,11 +264,11 @@
     var ann = !!options.includeAnnotation;
     var tbl = options.tableId == null ? '' : options.tableId;
     hits = hits || [];
-    var header = resultsHeader(ann, tbl);
+    var header = resultsHeader(ann, tbl, options.scope);
     var lines = ['| ' + header.map(mdEscape).join(' | ') + ' |'];
     lines.push('| ' + header.map(function () { return '---'; }).join(' | ') + ' |');
     for (var i = 0; i < hits.length; i++) {
-      lines.push('| ' + resultsCells(hits[i], ann, tbl).map(mdEscape).join(' | ') + ' |');
+      lines.push('| ' + resultsCells(hits[i], ann, tbl, options.scope).map(mdEscape).join(' | ') + ' |');
     }
     return lines.join('\n') + '\n';
   }
@@ -330,13 +332,23 @@
       return [key].concat(stops.map(function (c) { return d[c] || 0; })).concat([d.total]);
     });
   }
-  function frameBreakdownToCSV(hits, stops) {
-    var table = buildFrameBreakdown(hits, stops);
-    return delimited(frameBreakdownHeader(stops), frameBreakdownRows(table, stops), ',', csvEscape, '\r\n');
+  // With a `scope`, a trailing column says which hits were counted.
+  function scopedFrame(hits, stops, scope) {
+    var head = frameBreakdownHeader(stops);
+    var rows = frameBreakdownRows(buildFrameBreakdown(hits, stops), stops);
+    if (scope) {
+      head = head.concat(['export_scope']);
+      rows = rows.map(function (r) { return r.concat([scope]); });
+    }
+    return { head: head, rows: rows };
   }
-  function frameBreakdownToTSV(hits, stops) {
-    var table = buildFrameBreakdown(hits, stops);
-    return delimited(frameBreakdownHeader(stops), frameBreakdownRows(table, stops), '\t', tsvEscape, '\n') + '\n';
+  function frameBreakdownToCSV(hits, stops, scope) {
+    var t = scopedFrame(hits, stops, scope);
+    return delimited(t.head, t.rows, ',', csvEscape, '\r\n');
+  }
+  function frameBreakdownToTSV(hits, stops, scope) {
+    var t = scopedFrame(hits, stops, scope);
+    return delimited(t.head, t.rows, '\t', tsvEscape, '\n') + '\n';
   }
 
   /**
@@ -539,6 +551,7 @@
     var provBits = [];
     if (prov.translationTable) provBits.push('Translation table ' + (prov.translationTable.id != null ? prov.translationTable.id + ' — ' : '') + htmlEscape(prov.translationTable.name || ''));
     if (prov.organism) provBits.push('Organism: ' + htmlEscape(prov.organism));
+    if (prov.scope) provBits.push('Scope: ' + htmlEscape(prov.scope));
     var provHtml = provBits.length ? '<p class="prov">' + provBits.join(' &middot; ') + '</p>' : '';
 
     var rootVars = '';
@@ -639,6 +652,7 @@
       sumRows.push(['Translation table', (tt.id != null ? tt.id + ' — ' : '') + (tt.name || '')]);
       if (tt.source) sumRows.push(['Table source', String(tt.source)]);
     }
+    if (prov.scope) sumRows.push(['Scope', prov.scope]);
     sumRows.push(['Sequences', Number(s.sequenceCount || 0)]);
     sumRows.push(['Total length (bp)', Number(s.totalLength || 0)]);
     sumRows.push(['GC content (%)', Number((s.gcPercent || 0).toFixed(2))]);
@@ -718,6 +732,7 @@
       L.push('Genetic code: table ' + (tt.id != null ? tt.id : '?') +
         (tt.name ? ' (' + tt.name + ')' : '') + (tt.source ? ' — from ' + tt.source : ''));
     }
+    if (prov.scope) L.push('Scope: ' + prov.scope);
     L.push('');
 
     // Summary stats

@@ -36,17 +36,21 @@
     return table;
   })();
 
-  function crc32(bytes) {
-    var c = 0xFFFFFFFF;
+  // Pass the previous result as `prev` to continue over a second chunk.
+  function crc32(bytes, prev) {
+    var c = prev === undefined ? 0xFFFFFFFF : (prev ^ 0xFFFFFFFF) >>> 0;
     for (var i = 0; i < bytes.length; i++) {
       c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
     }
     return (c ^ 0xFFFFFFFF) >>> 0;
   }
 
-  // ---- UTF-8 encoding (no TextEncoder dependency; works everywhere) -----
+  // ---- UTF-8 encoding --------------------------------------------------
+  // TextEncoder where there is one: the plain-array fallback cannot hold a
+  // large sheet ("Invalid array length" from about 130,000 rows).
   function utf8(str) {
     str = String(str == null ? '' : str);
+    if (global.TextEncoder) return new global.TextEncoder().encode(str);
     var bytes = [];
     for (var i = 0; i < str.length; i++) {
       var c = str.charCodeAt(i);
@@ -107,10 +111,19 @@
     return s;
   }
 
-  // ---- Worksheet XML ---------------------------------------------------
+  // Excel's own limit per worksheet.
+  var MAX_ROWS = 1048576;
+  var ROWS_PER_CHUNK = 2000;
+
+  // ---- Worksheet XML, as a list of encoded chunks ----------------------
   function sheetXml(sheet) {
     var rows = sheet.rows || [];
     var header = !!sheet.header;
+    if (rows.length > MAX_ROWS) {
+      throw new Error('The "' + sheet.name + '" sheet has ' + rows.length.toLocaleString('en-US') +
+        ' rows; Excel holds at most ' + MAX_ROWS.toLocaleString('en-US') + '. Use the CSV or TSV download instead.');
+    }
+    var chunks = [];
     var parts = [];
     parts.push('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>');
     parts.push('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">');
@@ -139,9 +152,11 @@
         }
       }
       parts.push('</row>');
+      if (rowNum % ROWS_PER_CHUNK === 0) { chunks.push(utf8(parts.join(''))); parts = []; }
     }
     parts.push('</sheetData></worksheet>');
-    return parts.join('');
+    chunks.push(utf8(parts.join('')));
+    return chunks;
   }
 
   function contentTypesXml(n) {
@@ -235,9 +250,9 @@
     for (var i = 0; i < entries.length; i++) {
       var e = entries[i];
       var nameBytes = utf8(e.name);
-      var dataBytes = e.data; // Uint8Array
-      var crc = crc32(dataBytes);
-      var size = dataBytes.length;
+      var data = Array.isArray(e.data) ? e.data : [e.data]; // Uint8Array(s)
+      var crc = 0, size = 0;
+      for (var d = 0; d < data.length; d++) { crc = crc32(data[d], crc); size += data[d].length; }
 
       // Local file header.
       var lfh = []
@@ -254,7 +269,7 @@
         .concat(u16(0));         // extra field length
       chunks.push(Uint8Array.from(lfh));
       chunks.push(nameBytes);
-      chunks.push(dataBytes);
+      for (var d2 = 0; d2 < data.length; d2++) chunks.push(data[d2]);
 
       // Central directory record (built now, emitted after all locals).
       var cdr = []
@@ -277,7 +292,7 @@
         .concat(u32(offset));    // relative offset of local header
       central.push({ record: cdr, nameBytes: nameBytes });
 
-      offset += lfh.length + nameBytes.length + dataBytes.length;
+      offset += lfh.length + nameBytes.length + size;
     }
 
     // Emit the central directory.
@@ -322,7 +337,7 @@
     entries.push({ name: 'xl/_rels/workbook.xml.rels', data: utf8(workbookRels(sheets)) });
     entries.push({ name: 'xl/styles.xml', data: utf8(STYLES_XML) });
     for (var i = 0; i < sheets.length; i++) {
-      entries.push({ name: 'xl/worksheets/sheet' + (i + 1) + '.xml', data: utf8(sheetXml(sheets[i])) });
+      entries.push({ name: 'xl/worksheets/sheet' + (i + 1) + '.xml', data: sheetXml(sheets[i]) });
     }
     return zipStore(entries);
   }

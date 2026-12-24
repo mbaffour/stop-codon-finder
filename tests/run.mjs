@@ -30,7 +30,7 @@ vm.createContext(ctx);
 
 // Every logic module (app.js is UI orchestration and needs a real DOM).
 for (const f of ['tables.js', 'palettes.js', 'scanner.js', 'parser.js', 'genbank.js', 'gff.js', 'input.js',
-  'annotate.js', 'orf.js', 'xlsx.js', 'export.js', 'report.js', 'figurekey.js', 'viz.js', 'sample.js']) {
+  'annotate.js', 'orf.js', 'runstate.js', 'xlsx.js', 'export.js', 'report.js', 'figurekey.js', 'viz.js', 'sample.js']) {
   if (!fs.existsSync(path.join(JS, f))) continue;
   vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx, { filename: f });
 }

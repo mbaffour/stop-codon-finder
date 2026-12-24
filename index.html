@@ -103,6 +103,8 @@
         </div>
       </div>
 
+      <p id="load-result" class="load-result" role="status" hidden></p>
+
       <div class="load-footer" id="load-footer" hidden>
         <button id="reset-btn" class="btn btn-ghost btn-sm" type="button">Clear / Reset</button>
       </div>
@@ -146,6 +148,7 @@
             <option value="Arabidopsis thaliana"></option>
           </datalist>
           <p class="setting-hint">Sets the translation table above from your organism. Manual changes to the dropdown always win.</p>
+          <p class="setting-hint" id="organism-status" role="status" hidden>Not recognised, so the genetic code was not changed. Pick the table from the menu.</p>
         </div>
 
         <div class="setting" id="minorf-setting" hidden>
@@ -298,6 +301,7 @@
         <h2 id="viz-heading">Genome map &amp; tracks</h2>
         <p class="section-intro">Stop codons plotted along the sequence. Ticks are colored by codon; hover a tick to highlight the same stop across every view and the results table, or click it to jump to its table row. Charts download as publication-ready SVG or PNG.</p>
 
+        <p id="viz-message" class="viz-message" role="status" hidden></p>
         <div class="viz-toolbar" id="viz-toolbar">
           <div class="field" id="viz-record-field" hidden>
             <label for="viz-record-select">Sequence</label>
@@ -370,7 +374,7 @@
 
       <section class="card" id="table-card" aria-labelledby="table-heading">
         <h2 id="table-heading">Results<span class="help" tabindex="0" role="note" aria-label="Results help" data-tip="One row per stop codon. The Context column (with annotation) classifies each stop: CDS terminator, in-frame internal, out-of-frame, non-coding, or intergenic. Coordinates are 1-based inclusive, forward-strand for both strands.">?</span></h2>
-        <p class="section-intro">Click a column header to sort. Use the filters to narrow the table &mdash; downloads always include every hit, regardless of filters.</p>
+        <p class="section-intro">Click a column header to sort. Use the filters to narrow the table &mdash; these filters affect the table only, not the downloads.</p>
 
         <div id="readthrough-note" class="inline-explainer" hidden>
           <span class="ie-icon" aria-hidden="true">&#129516;</span>
@@ -408,12 +412,20 @@
               <option value="cds-terminator">CDS terminator</option>
               <option value="cds-internal-inframe">Within CDS (in-frame)</option>
               <option value="cds-internal-outframe">Within CDS (out-of-frame)</option>
-              <option value="within-noncoding-gene">Within non-coding gene</option>
-              <option value="intergenic">Intergenic</option>
+              <option value="cds-recoded">Recoded</option>
+              <option value="within-noncoding-gene">In a gene, outside its CDS</option>
+              <option value="intergenic">Intergenic (same strand)</option>
               <option value="orf-terminator">ORF-predicted terminator</option>
             </select>
           </div>
           <div class="spacer"></div>
+          <div class="field" id="export-scope-field" hidden>
+            <label for="export-scope">Downloads contain</label>
+            <select id="export-scope">
+              <option value="shown">Stops shown</option>
+              <option value="all">All stops in six frames</option>
+            </select>
+          </div>
           <div class="download-row">
             <button id="download-csv-btn" class="btn" type="button">CSV</button>
             <button id="download-tsv-btn" class="btn" type="button" title="Tab-separated values (pastes cleanly into Excel / Google Sheets)">TSV</button>
@@ -422,7 +434,7 @@
             <button id="download-html-btn" class="btn btn-primary" type="button" title="Self-contained, printable HTML report: summary + tables + chart in one offline file">Report (HTML)</button>
             <button id="download-xlsx-btn" class="btn" type="button" title="Native Excel workbook (.xlsx): Summary, Stop codons, Per-gene and Per-frame sheets">Excel (.xlsx)</button>
             <button id="download-txt-btn" class="btn" type="button" title="Human-readable plain-text summary report (opens in Notepad)">Text (.txt)</button>
-            <button id="download-gff3-btn" class="btn" type="button" title="GFF3 (1-based inclusive; phase column 0, reading frame in a frame= attribute)">GFF3</button>
+            <button id="download-gff3-btn" class="btn" type="button" title="GFF3 (1-based inclusive; phase column '.', reading frame in a frame= attribute)">GFF3</button>
             <button id="download-bed-btn" class="btn" type="button" title="BED (0-based half-open; chromStart = start − 1)">BED</button>
             <label class="check bed9-check"><input type="checkbox" id="bed9-toggle"> color by codon (BED9)</label>
             <button id="download-fna-btn" class="btn" type="button" hidden title="Nucleotide FASTA of predicted ORFs / CDS">ORFs .fna</button>
@@ -432,7 +444,7 @@
             <button id="copy-md-btn" class="btn btn-ghost btn-sm" type="button" title="Copy the full results table as a Markdown table">Copy Markdown</button>
           </div>
         </div>
-        <p id="export-note" class="table-note">Downloads include every hit (filters affect the table only). Coordinates: CSV / TSV / JSON / GFF3 / Markdown are <strong>1-based, inclusive</strong>; BED is <strong>0-based, half-open</strong> (chromStart = start&nbsp;&minus;&nbsp;1). Each hit keeps one stable ID across all formats. The HTML report bundles the summary, both tables and the key chart into one offline file.</p>
+        <p id="export-note" class="table-note">Downloads contain the stops this page is showing (in coding mode you can choose all six-frame stops instead); the table filters do not change them. Each file states its scope. Coordinates: CSV / TSV / JSON / GFF3 / Markdown are <strong>1-based, inclusive</strong>; BED is <strong>0-based, half-open</strong> (chromStart = start&nbsp;&minus;&nbsp;1). Each hit keeps one stable ID across all formats. The HTML report bundles the summary, both tables and the key chart into one offline file.</p>
 
         <div id="codon-legend" class="legend codon-legend" role="list" aria-label="Stop codon colour key"></div>
 
@@ -554,10 +566,10 @@
             <span class="ctx-key-item"><span class="ctx-badge ctx-cds-internal-outframe">Out-of-frame</span> a stop overlapping a CDS but in a different frame &mdash; usually not biologically relevant to that gene.</span>
           </div>
           <div class="ctx-key">
-            <span class="ctx-key-item"><span class="ctx-badge ctx-within-noncoding-gene">Non-coding gene</span> inside an annotated non-coding feature (e.g. rRNA/tRNA).</span>
+            <span class="ctx-key-item"><span class="ctx-badge ctx-within-noncoding-gene">In a gene, outside its CDS</span> inside an annotated gene or transcript but not in a coding sequence (rRNA, tRNA, UTR, intron, pseudogene).</span>
           </div>
           <div class="ctx-key">
-            <span class="ctx-key-item"><span class="ctx-badge ctx-intergenic">Intergenic</span> between genes, in unannotated sequence.</span>
+            <span class="ctx-key-item"><span class="ctx-badge ctx-intergenic">Intergenic (same strand)</span> not inside any annotated feature <em>on the same strand</em>. A stop here may still lie opposite a gene on the other strand.</span>
           </div>
           <div class="ctx-key">
             <span class="ctx-key-item"><span class="ctx-badge ctx-orf-terminator">ORF terminator</span> ends a <em>predicted</em> ORF (when no annotation is loaded).</span>
@@ -688,6 +700,7 @@
 <script src="js/scanner.js"></script>
 <script src="js/annotate.js"></script>
 <script src="js/orf.js"></script>
+<script src="js/runstate.js"></script>
 <script src="js/palettes.js"></script>
 <script src="js/report.js"></script>
 <script src="js/xlsx.js"></script>
