@@ -1253,3 +1253,12 @@ h2 .help, h3 .help, .setting-label .help, .stat-label .help { vertical-align: mi
   background: var(--bg-subtle); border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
   font-size: 0.86rem;
 }
+
+/* -------- Legend key: switch, per-figure downloads and legend text -------- */
+.key-switch { display: flex; margin: 0 0 12px; }
+.fig-key-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.fig-key-row[hidden] { display: none; }
+.fig-key-row .key-text {
+  flex: 1 1 100%; width: 100%; resize: vertical; padding: 6px 8px; font: inherit; font-size: 0.82rem;
+  color: var(--text); background: var(--bg-subtle); border: 1px solid var(--border); border-radius: var(--radius-sm);
+}

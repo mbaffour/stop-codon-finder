@@ -270,15 +270,28 @@
         <div id="stat-grid" class="stat-grid"></div>
       </section>
 
+      <label class="check key-switch"><input type="checkbox" id="key-toggle" checked> Place the legend key on every figure (and in its SVG / PNG)</label>
+
       <section class="card" id="totals-card" aria-labelledby="totals-heading">
-        <h2 id="totals-heading">Stop codon totals</h2>
+        <div class="viz-block-head">
+          <h2 id="totals-heading">Stop codon totals</h2>
+          <div class="viz-dl" data-viz="totals">
+            <button type="button" class="btn btn-ghost btn-sm" data-fmt="svg">SVG</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-fmt="png">PNG</button>
+          </div>
+        </div>
         <p class="section-intro" id="totals-intro">How many of each stop codon are present, counted across the whole genome (all six reading frames).</p>
         <div id="totals-chart" class="totals-chart" role="img" aria-label="Bar chart of the total count of each stop codon type"></div>
+        <div class="fig-key-row" data-key="totals" hidden></div>
       </section>
 
       <section class="card" id="frame-card" aria-labelledby="frame-heading">
         <h2 id="frame-heading">Per-frame breakdown<span class="help" tabindex="0" role="note" aria-label="Per-frame help" data-tip="A reading frame is one of three ways to group bases into codons on each strand. +1/+2/+3 read the forward strand starting at base 1/2/3; -1/-2/-3 read the reverse-complement strand. Bars are stacked by codon type.">?</span></h2>
         <p class="section-intro">Stop-codon counts across all six reading frames (forward +1/+2/+3, reverse &minus;1/&minus;2/&minus;3), stacked by codon type.</p>
+        <div class="viz-dl" data-viz="perframe" aria-label="Download the per-frame chart">
+          <button type="button" class="btn btn-ghost btn-sm" data-fmt="svg">SVG</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-fmt="png">PNG</button>
+        </div>
         <div class="frame-chart-wrap">
           <div id="frame-chart-container" role="img" aria-label="Bar chart of stop codon counts per reading frame"></div>
           <div class="frame-table-wrap">
@@ -290,6 +303,7 @@
           </div>
         </div>
         <div class="legend" id="frame-legend"></div>
+        <div class="fig-key-row" data-key="perframe" hidden></div>
         <div class="card-dl" role="group" aria-label="Download per-frame breakdown">
           <span class="card-dl-label">Download table:</span>
           <button id="frame-csv-btn" class="btn btn-sm" type="button" title="Per-frame counts as CSV">CSV</button>
@@ -319,6 +333,7 @@
           </div>
           <p class="viz-note">Each annotated CDS (or predicted ORF) drawn as a directional arrow in its reading-frame lane; the arrowhead is the terminating stop codon, coloured by type. Hover or focus a gene for details, or click to jump to its stop in the table.</p>
           <div class="viz-scroll"><div id="viz-genemap" class="viz-canvas"></div></div>
+          <div class="fig-key-row" data-key="genemap" hidden></div>
         </div>
 
         <div class="viz-block">
@@ -330,6 +345,7 @@
             </div>
           </div>
           <div class="viz-scroll"><div id="viz-frame" class="viz-canvas"></div></div>
+          <div class="fig-key-row" data-key="frame" hidden></div>
         </div>
 
         <div class="viz-block">
@@ -341,6 +357,7 @@
             </div>
           </div>
           <div class="viz-scroll"><div id="viz-density" class="viz-canvas"></div></div>
+          <div class="fig-key-row" data-key="density" hidden></div>
         </div>
 
         <div class="viz-block" id="viz-circular-block" hidden>
@@ -352,6 +369,7 @@
             </div>
           </div>
           <div class="viz-scroll viz-scroll-center"><div id="viz-circular" class="viz-canvas"></div></div>
+          <div class="fig-key-row" data-key="circular" hidden></div>
         </div>
       </section>
 
@@ -702,6 +720,7 @@
 <script src="js/orf.js"></script>
 <script src="js/runstate.js"></script>
 <script src="js/palettes.js"></script>
+<script src="js/figurekey.js"></script>
 <script src="js/report.js"></script>
 <script src="js/xlsx.js"></script>
 <script src="js/export.js"></script>

@@ -71,7 +71,8 @@
     runId: 0,
     scanning: false,
     vizRecordId: null,     // which sequence the genome-map card is showing
-    vizSvgs: {},           // { frame|density|circular : <svg> } for figure export
+    vizSvgs: {},           // { figure name : <svg> } for figure and key export
+    showKey: true,         // place the legend key on the figures
     fileBaseName: 'stop_codon_report',
     sort: { key: 'start', dir: 'asc' },
     geneSort: { key: 'internalStops', dir: 'desc' },
@@ -963,9 +964,7 @@
   // ====================================================================
 
   function codonColorIndex(codon) {
-    var stops = activeStops();
-    var i = stops.indexOf(codon);
-    return i >= 0 ? (i % 6) + 1 : 6;
+    return Number(/\d/.exec(global.CodonFigure.codonPaint(codon, activeStops()))[0]);
   }
   // Results-table codon pills render the codon as colored TEXT on the light card
   // background, so they use the darker --codon-N-ink ramp (>=4.5:1 WCAG AA on
@@ -1131,6 +1130,52 @@
       '" xmlns="http://www.w3.org/2000/svg" role="presentation">' + parts.join('') + '</svg>';
   }
 
+  // Register one of the two bar charts as a figure with its key.
+  function keyedChart(which, svg, stops) {
+    svg.keyItems = global.CodonFigure.codonItems(stops, 'square');
+    if (state.showKey) global.CodonFigure.embed(svg, svg.keyItems);
+    state.vizSvgs[which] = svg;
+    renderKeyRow(which);
+  }
+
+  // Under each figure: the standalone key (SVG / PNG) and the legend sentence.
+  function renderKeyRow(which) {
+    var host = document.querySelector('[data-key="' + which + '"]');
+    var svg = state.vizSvgs[which];
+    host.hidden = !svg || !svg.keyItems.length;
+    if (host.hidden) return;
+    if (!host.firstChild) {
+      host.innerHTML = '<span class="card-dl-label">Legend key:</span>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-fmt="svg">SVG</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-fmt="png">PNG</button>' +
+        '<textarea readonly rows="2" class="key-text"></textarea>';
+      host.querySelector('textarea').setAttribute('aria-label', 'Legend text for the ' + FIGURE_NAMES[which]);
+      host.addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-fmt]');
+        if (btn) onKeyDownload(which, btn.getAttribute('data-fmt'));
+      });
+    }
+    host.querySelector('textarea').value = global.CodonFigure.legendText(svg.keyItems, state.colorScheme);
+  }
+
+  var FIGURE_NAMES = { totals: 'stop codon totals', perframe: 'per-frame breakdown', genemap: 'gene / ORF map',
+    frame: 'six-frame stop track', density: 'stop-codon density', circular: 'circular genome plot' };
+
+  function exportFigure(markup, suffix, fmt) {
+    var name = baseFilename() + '.' + suffix + '.' + fmt;
+    if (fmt === 'svg') global.CodonExport.downloadSVG(markup, name);
+    else global.CodonExport.downloadPNG(markup, name, function () {
+      showError('The PNG could not be drawn. Use the SVG download instead.');
+    });
+  }
+
+  function onKeyDownload(which, fmt) {
+    var svg = state.vizSvgs[which];
+    if (!svg) return;
+    exportFigure(global.CodonExport.standaloneMarkup(global.CodonFigure.keySVG(svg.keyItems), state.colorScheme),
+      which + '.key', fmt);
+  }
+
   // Simple "Stop codon totals" chart: one horizontal bar per stop-codon TYPE
   // with its total count across the genome. No frame/strand breakdown.
   function renderStopTotals() {
@@ -1163,6 +1208,7 @@
         '<text x="' + (barX + bw + 8) + '" y="' + cy + '" text-anchor="start" dominant-baseline="central" font-size="13" font-weight="700" fill="var(--text)">' + fmtInt(count) + '</text>';
     }).join('');
     el.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="inherit">' + body + '</svg>';
+    keyedChart('totals', el.firstChild, stops);
   }
 
   function renderFrameBreakdown() {
@@ -1170,6 +1216,7 @@
     var stops = activeStops();
     var table = tallyFrameCodon(state.displayHits, stops);
     $('frame-chart-container').innerHTML = buildFrameChartSVG(table, stops);
+    keyedChart('perframe', $('frame-chart-container').firstChild, stops);
 
     // Head
     var head = $('frame-thead-row'); head.innerHTML = '';
@@ -1898,7 +1945,7 @@
 
     var common = {
       rec: rec, hits: state.displayHits, features: state.runFeatures,
-      stops: activeStops(), onSelect: selectHit
+      stops: activeStops(), onSelect: selectHit, showKey: state.showKey
     };
     // Gene / ORF map: shown only when there are genes/ORFs to draw for this
     // record (annotation CDS, or predicted ORFs in coding mode); hidden for a
@@ -1926,15 +1973,13 @@
       if (circBlock) circBlock.hidden = true;
       state.vizSvgs.circular = null;
     }
+    ['genemap', 'frame', 'density', 'circular'].forEach(renderKeyRow);
   }
 
   function onVizDownload(which, fmt) {
-    if (!global.CodonExport) return;
     var svg = state.vizSvgs[which];
     if (!svg) { showInfo('That chart is not available for the current view.'); return; }
-    var name = baseFilename() + '.' + which + '.' + (fmt === 'png' ? 'png' : 'svg');
-    if (fmt === 'png') global.CodonExport.downloadPNG(svg, name);
-    else global.CodonExport.downloadSVG(svg, name);
+    exportFigure(global.CodonExport.standaloneSVG(svg, state.colorScheme), which, fmt);
   }
 
   // Every download reports failure instead of doing nothing.
@@ -1984,6 +2029,12 @@
         });
       })(dls[i]);
     }
+
+    var keyToggle = $('key-toggle');
+    keyToggle.addEventListener('change', function () {
+      state.showKey = keyToggle.checked;
+      if (state.summary) { renderFrameBreakdown(); renderViz(); }
+    });
 
     // Results table row -> highlight the matching tick across the charts.
     var tbody = $('results-tbody');

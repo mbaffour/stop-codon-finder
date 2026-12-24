@@ -9,14 +9,15 @@
  * name and a FASTA/ORF defline all cross-reference the same hit.
  *
  * Formats:
- *   toGFF3(hits, records, opts)          -> GFF3 text (1-based inclusive, phase 0)
+ *   toGFF3(hits, records, opts)          -> GFF3 text (1-based inclusive, phase '.')
  *   toBED(hits, opts)                    -> BED6 (or BED9 w/ itemRgb) 0-based half-open
  *   toFastaNucleotide(features, records) -> FASTA (.fna) of ORF/CDS nucleotides
  *   toFastaProtein(features, records, o) -> FASTA (.faa) translated per table
  *
  * Figure export (no libraries):
- *   downloadSVG(svgEl, filename)         -> standalone .svg (CSS vars inlined)
- *   downloadPNG(svgEl, filename, scale)  -> .png via an offscreen canvas
+ *   standaloneSVG(svgEl, schemeId)       -> standalone markup, light palette
+ *   downloadSVG(markup, filename)        -> .svg
+ *   downloadPNG(markup, filename)        -> .png via an offscreen canvas
  */
 (function (global) {
   'use strict';
@@ -370,74 +371,60 @@
   }
 
   // ---- Publication figure export (SVG + PNG, no libraries) -------------
-  // CSS custom properties used inside the app's inline SVGs. They are read from
-  // the live document root and inlined onto the standalone <svg> so var() still
-  // resolves once the SVG is detached / rasterized.
-  var SVG_VARS = ['--codon-1', '--codon-2', '--codon-3', '--codon-4', '--codon-5', '--codon-6',
-    '--text', '--text-muted', '--border', '--border-strong', '--bg-elevated', '--bg-subtle', '--accent', '--accent-strong'];
-
-  function standaloneSVG(svgEl) {
+  // A figure file never depends on the page: the light palette of the chosen
+  // colour scheme is written in as concrete values, on white, in the app's font,
+  // whatever theme is on screen.
+  function standaloneSVG(svgEl, schemeId) {
     var clone = svgEl.cloneNode(true);
-    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-    clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
-    var cs = global.getComputedStyle(document.documentElement);
-    var decls = '';
-    for (var i = 0; i < SVG_VARS.length; i++) {
-      var v = cs.getPropertyValue(SVG_VARS[i]).trim();
-      if (v) decls += SVG_VARS[i] + ':' + v + ';';
-    }
-    var bg = (cs.getPropertyValue('--bg-elevated').trim()) || '#ffffff';
-    var style = document.createElementNS('http://www.w3.org/2000/svg', 'style');
-    // Setting the custom properties on the root svg selector makes every
-    // descendant's var(--codon-N) resolve in the standalone document.
-    style.textContent = 'svg{background:' + bg + ';' + decls + '}';
-    clone.insertBefore(style, clone.firstChild);
-    return '<?xml version="1.0" encoding="UTF-8"?>\n' + new global.XMLSerializer().serializeToString(clone);
-  }
-
-  function svgSize(svgEl) {
-    var w = 0, h = 0;
-    try { w = svgEl.width.baseVal.value; h = svgEl.height.baseVal.value; } catch (e) {}
-    if ((!w || !h) && svgEl.viewBox && svgEl.viewBox.baseVal) {
-      w = w || svgEl.viewBox.baseVal.width;
-      h = h || svgEl.viewBox.baseVal.height;
-    }
-    var box = svgEl.getBoundingClientRect ? svgEl.getBoundingClientRect() : null;
-    if ((!w || !h) && box) { w = w || box.width; h = h || box.height; }
-    return { w: w || 640, h: h || 360 };
-  }
-
-  function downloadSVG(svgEl, filename) {
-    if (!svgEl) return;
-    dl(filename, standaloneSVG(svgEl), 'image/svg+xml;charset=utf-8');
-  }
-
-  function downloadPNG(svgEl, filename, scale) {
-    if (!svgEl) return;
-    scale = scale || 2;
-    var str = standaloneSVG(svgEl);
     var size = svgSize(svgEl);
-    var blob = new Blob([str], { type: 'image/svg+xml;charset=utf-8' });
-    var url = URL.createObjectURL(blob);
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    clone.setAttribute('width', size.w);
+    clone.setAttribute('height', size.h);
+    clone.setAttribute('font-family', global.CodonFigure.FONT);
+    var bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    bg.setAttribute('width', size.w);
+    bg.setAttribute('height', size.h);
+    bg.setAttribute('fill', 'var(--bg-elevated)');
+    clone.insertBefore(bg, clone.firstChild);
+    return standaloneMarkup(new global.XMLSerializer().serializeToString(clone), schemeId);
+  }
+
+  function standaloneMarkup(markup, schemeId) {
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' +
+      global.CodonFigure.resolve(markup, global.CodonFigure.lightVars(schemeId));
+  }
+
+  // Figure units: the viewBox, so the file does not depend on the window width.
+  function svgSize(svgEl) {
+    var vb = (svgEl.getAttribute('viewBox') || '').split(/\s+/).map(Number);
+    return { w: vb[2] || 640, h: vb[3] || 360 };
+  }
+
+  function downloadSVG(markup, filename) {
+    dl(filename, markup, 'image/svg+xml;charset=utf-8');
+  }
+
+  function downloadPNG(markup, filename, onError, scale) {
+    scale = scale || 2;
+    var vb = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(markup);
+    var w = Number(vb[1]), h = Number(vb[2]);
+    var url = URL.createObjectURL(new Blob([markup], { type: 'image/svg+xml;charset=utf-8' }));
     var img = new Image();
+    var fail = function () { URL.revokeObjectURL(url); if (onError) onError(); };
     img.onload = function () {
       var canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(size.w * scale));
-      canvas.height = Math.max(1, Math.round(size.h * scale));
+      canvas.width = Math.max(1, Math.round(w * scale));
+      canvas.height = Math.max(1, Math.round(h * scale));
       var ctx = canvas.getContext('2d');
       ctx.setTransform(scale, 0, 0, scale, 0, 0);
-      ctx.drawImage(img, 0, 0, size.w, size.h);
+      ctx.drawImage(img, 0, 0, w, h);
       URL.revokeObjectURL(url);
       canvas.toBlob(function (out) {
-        if (!out) return;
-        var u2 = URL.createObjectURL(out);
-        var a = document.createElement('a');
-        a.href = u2; a.download = filename; a.style.display = 'none';
-        document.body.appendChild(a); a.click(); document.body.removeChild(a);
-        global.setTimeout(function () { URL.revokeObjectURL(u2); }, 2000);
+        if (!out) return fail();
+        dl(filename, out, 'image/png');
       }, 'image/png');
     };
-    img.onerror = function () { URL.revokeObjectURL(url); };
+    img.onerror = fail;
     img.src = url;
   }
 
@@ -453,6 +440,7 @@
     translateSeq: translateSeq,
     isExportable: isExportable,
     standaloneSVG: standaloneSVG,
+    standaloneMarkup: standaloneMarkup,
     downloadSVG: downloadSVG,
     downloadPNG: downloadPNG
   };
