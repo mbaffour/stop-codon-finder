@@ -22,7 +22,7 @@ Numbers changes (each has a test):
 Added:
 
 - Legend key for all six figures (standalone SVG/PNG, legend sentence, place-on-figure switch); downloads for the two bar charts (STO-R1-06).
-- A result line by the loaded files, a message by the charts, CI (`.github/workflows/test.yml`), and tests from 14 to 55.
+- A result line by the loaded files, a message by the charts, CI (`.github/workflows/test.yml`), and tests from 14 to 56.
 
 Fixed:
 
