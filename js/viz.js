@@ -620,7 +620,7 @@
     var items = global.CodonFigure.codonItems(stops, 'triangle');
     items.push({ label: anyCDS ? 'gene / CDS body' : 'predicted ORF body', paint: 'var(--border-strong)', shape: 'box', opacity: 0.85 });
     if (feats.some(function (f) { return !termByKey[featureKey(f)]; })) {
-      items.push({ label: 'no stop codon at the 3′ end', paint: 'var(--text-muted)', shape: 'triangle' });
+      items.push({ label: 'no genomic stop triplet at the 3′ end', paint: 'var(--text-muted)', shape: 'triangle' });
     }
 
     finish(container, svg, opts, items);

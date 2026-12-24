@@ -268,7 +268,7 @@
     if (!nuclear && /mitochond/.test(s)) return null;
 
     // Candidate Division SR1 and Gracilibacteria reassign TGA (table 25).
-    if (/gracilibacteria|\bsr1\b/.test(s)) return 25;
+    if (/gracilibacteria|candidate division sr1/.test(s)) return 25;
 
     // 2) Mycoplasma / Spiroplasma / Ureaplasma clade (TGA = Trp) -> table 4.
     if (/mycoplasma|spiroplasma|ureaplasma|mesoplasma|entomoplasma|mollicut/.test(s)) {

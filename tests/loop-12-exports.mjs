@@ -1,4 +1,4 @@
-export default ({ test, same, assert, ctx }) => {
+export default ({ test, same, assert, ctx, fs, path, here }) => {
   const { CodonXlsx, CodonReport, CodonExport, CodonRun } = ctx;
   const hits = (n) => Array.from({ length: n }, (_, i) => ({
     id: 'stop_' + i, seqId: 's', start: i * 3 + 1, end: i * 3 + 3, strand: '+', frame: 1, codon: 'TAA', name: 'ochre' }));
@@ -18,10 +18,12 @@ export default ({ test, same, assert, ctx }) => {
     }
     return out;
   }
-  test('STO-R1-12: a 160,000-row workbook is written with correct CRCs', () => {
-    const x = CodonReport.toXlsx({ hits: hits(160000), summary: {}, stops: ['TAA'] });
+  // Before the fix, annotated rows overflowed well under 160,000 of them.
+  test('STO-R1-12: a 200,000-row annotated workbook is written with correct CRCs', () => {
+    const rows = hits(200000).map((h) => ({ ...h, geneName: 'g123', locusTag: 'SYN_123', product: 'protein 123', context: 'intergenic' }));
+    const x = CodonReport.toXlsx({ hits: rows, summary: {}, stops: ['TAA'], includeAnnotation: true });
     const sheet = unzip(x)['xl/worksheets/sheet2.xml'].toString('utf8');
-    assert.ok(sheet.includes('<row r="160001">') && sheet.endsWith('</sheetData></worksheet>'));
+    assert.ok(sheet.includes('<row r="200001">') && sheet.endsWith('</sheetData></worksheet>'));
   });
   test('STO-R1-12: beyond Excel\'s row limit the error says so', () => {
     assert.throws(() => CodonXlsx.build([{ name: 'big', rows: new Array(1048577).fill([1]) }]), /1,048,576/);
@@ -51,5 +53,14 @@ export default ({ test, same, assert, ctx }) => {
     assert.match(CodonExport.toGFF3(shown, [], { scope }), /^# scope: coding/m);
     for (const text of [CodonReport.toTextReport({ hits: shown, provenance: { scope } }),
       CodonReport.toHTMLReport({ hits: shown, provenance: { scope } })]) assert.match(text, /coding stops only/);
+  });
+  // app.js needs a DOM, so this reads its source: nothing that writes a file or
+  // the clipboard may take the genetic code or mode from the live controls.
+  test('STO-R1-11: no export handler reads the live controls', () => {
+    const app = fs.readFileSync(path.join(process.env.SCF_JS || path.join(here, '..', 'js'), 'app.js'), 'utf8');
+    const fns = app.split(/\n  (?=function )/).filter((f) =>
+      /^function (onDownload|onCopy|onKeyDownload|onVizDownload|provenanceMeta|tableOptions|exportedSummary|reportPayload|markdownText)/.test(f));
+    assert.ok(fns.length >= 15, 'found ' + fns.length);
+    for (const f of fns) assert.doesNotMatch(f.split('\n  // ')[0], /state\.(activeTableId|mode|tableSource|userOrganism)\b/, f.slice(0, 40));
   });
 };

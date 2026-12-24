@@ -132,7 +132,9 @@
       <tr><td><code>cds-terminator</code></td><td>The stop that properly ends a gene.</td></tr>
       <tr><td><code>cds-internal-inframe</code></td><td>An in-frame stop <em>inside</em> a gene — a candidate for readthrough, selenocysteine (Sec), a programmed frameshift, a pseudogene, or a sequencing error.</td></tr>
       <tr><td><code>cds-internal-outframe</code></td><td>A stop inside a gene but in a different frame.</td></tr>
-      <tr><td><code>intergenic</code></td><td>Outside any annotated feature.</td></tr>
+      <tr><td><code>cds-recoded</code></td><td>A stop that is recoded there (selenocysteine, pyrrolysine, or the gene's own genetic code).</td></tr>
+      <tr><td><code>within-noncoding-gene</code></td><td>In an annotated gene but outside its coding sequence.</td></tr>
+      <tr><td><code>intergenic</code></td><td>Outside any annotated feature on the same strand.</td></tr>
     </table>
     <p>On top of that it handles things most web tools skip: <strong>circular genomes</strong>
       (stop codons that straddle the origin of a phage or plasmid), the full set of
@@ -166,7 +168,9 @@
       <li><strong>Export</strong>
         Download <strong>CSV</strong>, <strong>JSON</strong>, <strong>GFF3</strong>,
         <strong>BED</strong>, <strong>FASTA</strong> of ORFs/proteins, or the charts as
-        <strong>SVG/PNG</strong>. Every hit keeps one stable ID across all formats, so the files
+        <strong>SVG/PNG</strong>, each with its own legend key and a legend sentence to paste into
+        a caption. In coding mode the files hold the stops shown unless you ask for all six frames.
+        Every hit keeps one stable ID across all formats, so the files
         cross-reference cleanly and drop straight into IGV or a genome browser.</li>
     </ol>
     <p class="muted">Tip: keep the tab focused for very large genomes — browsers slow down
