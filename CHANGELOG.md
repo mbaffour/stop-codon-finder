@@ -17,12 +17,17 @@ Numbers changes (each has a test):
 - Numbers change: yeast, plant, fungal, worm, insect and urchin mitochondria, and nuclear genes for mitochondrial proteins, are no longer scanned with table 2 from their headers (STO-R1-09).
 - Numbers change: tables 29, 30 and 32 are no longer read as table 11; table 27's context-dependent codon is TGA (STO-R1-10).
 - Numbers change: `join(complement(b),complement(a))` is read like `complement(join(a,b))` (STO-R1-19).
+- Numbers change: a premature stop is counted for every CDS it cuts short, not only the shortest one holding the triplet. Two nested in-frame CDS sharing a TAG go from 0 and 1 internal stops to 1 and 1. A hit also takes its context from all the genes over it, so under table 2 (forced on the bundled phages) 9 lambda, 3 phiX174 and 1 MS2 stops go from out of frame to recoded; bundled gene summaries are unchanged (STO-V1-01).
+- Numbers change: GFF3 `partial=true` / `start_range` / `end_range` are read: no stop is claimed past a truncated 3' end, and a truncated 5' end keeps its own first residue (STO-V1-03).
+- Numbers change: more header and organism text now gives no automatic code, so the user is asked: a mitochondrion whose lineage is not listed (Salmo salar 2 -> no guess; "worm" or "annelid" mitochondrion 5 -> no guess), one that names a parasite or host ("(human whipworm) mitochondrion" 2 -> no guess), and the word "ciliate" (6 -> no guess). "Gracilibacteria bacterium" goes 11 -> 25. "Invertebrate mitochondrion" is table 5, as before (STO-R1-09, STO-V1-02).
+- Numbers change: a predicted ORF whose stop codon straddles the origin of a circular sequence is no longer emitted (it was written with a start after its end) (STO-R1-18).
 - Numbers change: in coding mode, downloads now hold the stops shown (lambda: 71, not 3,811) with an `export_scope` column or comment; "All stops in six frames" restores the old contents (STO-R1-13).
 
 Added:
 
 - Legend key for all six figures (standalone SVG/PNG, legend sentence, place-on-figure switch); downloads for the two bar charts (STO-R1-06).
-- A result line by the loaded files, a message by the charts, CI (`.github/workflows/test.yml`), and tests from 14 to 56.
+- A mode or ORF-setting change reuses the six-frame scan (inputs up to 20 Mb) (STO-R1-28).
+- A result line by the loaded files, a message by the charts, CI (`.github/workflows/test.yml`), and tests from 14 to 68.
 
 Fixed:
 
@@ -30,6 +35,8 @@ Fixed:
 - Circular plot drawing origin-spanning genes as the whole genome (STO-R1-14).
 - Figure files: concrete fonts and colours, light ground (STO-R1-22).
 - Protein or plain text is refused (STO-R1-17); gzip files are named.
+- Choosing two sequence files (or two annotations) says which one was not read (STO-V1-04).
+- The circular plot's gene key swatch matches the arcs (STO-V1-06).
 - Warnings no longer pile up; phone sideways scroll; reduced motion (STO-R1-20, 21, 26, 29).
 - "Non-coding gene" now reads "In a gene, outside its CDS"; "Intergenic" states it is same-strand (STO-R1-05, 31).
 

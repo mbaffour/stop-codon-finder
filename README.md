@@ -62,6 +62,11 @@ tagged with a **context**:
 | `within-noncoding-gene` | inside an annotated gene or transcript but not its CDS (rRNA, tRNA, UTR, intron, pseudogene); shown as "In a gene, outside its CDS" |
 | `intergenic` | not inside any annotated feature **on the same strand** (it may still lie opposite a gene) |
 
+A stop gets one context in the table: terminator, then in-frame internal, then
+recoded, then out of frame. The per-gene summary counts a premature stop for
+**every** CDS it cuts short, including one where the same triplet ends another
+gene.
+
 A codon counts as in frame only when all three of its bases are consecutive
 coding positions. A stop split by an intron or frameshift join, or completed by
 polyadenylation (`/transl_except aa:TERM`), has no genomic triplet: it appears in
@@ -70,7 +75,11 @@ the per-gene summary only (`terminator_note`, internal-stop count).
 GFF3 and GTF are both read. CDS rows are merged into one gene by `ID` (GTF:
 `transcript_id`), or, for rows without an ID, by `Parent`; if your GFF3 puts the
 separate proteins of a polycistronic transcript on ID-less rows under one
-Parent, give each an ID.
+Parent, give each an ID. GFF3 `partial=true` with `start_range`/`end_range` marks
+truncated ends: no Met is substituted at a truncated 5' end and no stop is
+claimed past a truncated 3' end. One sequence file and one annotation file are
+used at a time; to scan a chromosome and a plasmid together, put both sequences
+in one FASTA.
 
 You also get a **per-gene summary** (one row per CDS: gene, locus tag, product,
 length, internal-stop count, terminating codon, with a possible-pseudogene flag),
