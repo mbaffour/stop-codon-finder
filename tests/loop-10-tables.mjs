@@ -65,6 +65,18 @@ export default ({ test, same, ctx, fs, path, here, assert }) => {
       ['mitochondrion Homo sapiens (human)', 2],
       ['Mus musculus strain NOD mitochondrion', 2],
       ['human mitochondrion', 2],
+      ['Crithidia mellificae (honey bee parasite) mitochondrion', null],
+      ['Ophiocordyceps unilateralis (zombie-ant fungus) mitochondrion', null],
+      ['Beauveria bassiana (insect pathogen) mitochondrion', null],
+      ['Arthrobotrys oligospora (nematode-trapping fungus) mitochondrion', null],
+      ['Entomophthora muscae, a Drosophila pathogen, mitochondrion', null],
+      ['honey bee mitochondrion', 5],
+      ['Tribolium castaneum (red flour beetle) mitochondrion', 5],
+      ['insect mitochondrion', 5],
+      ['Arthropoda mitochondrion', 5],
+      ['Bivalvia mitochondrion', 5],
+      ['Mollusca mitochondrion', 5],
+      ['Nematoda mitochondrion', 5],
     ]) same(CodonTables.organismToTable(text), want, text);
   });
 };

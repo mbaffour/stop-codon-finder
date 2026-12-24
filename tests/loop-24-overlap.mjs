@@ -37,4 +37,19 @@ export default ({ test, same, run, proteins, rep, ctx }) => {
       same(stops(r), want, t + ' ' + strand + ' ' + JSON.stringify(feats));
     }
   });
+
+  // TGA at 34-36, a codon boundary from position 1 and 31, not from position 29.
+  const tga = 'ATG' + rep('GCC', 10) + 'TGA' + rep('GCC', 10) + 'TAA';
+  const q = (a, b, id, t) => row('c', 'x', 'CDS', a, b, '.', '+', 0, 'ID=' + id + (t ? ';transl_table=' + t : ''));
+  const call = async (...rows) => {
+    const r = await run(['>c\n' + tga, '##gff-version 3\n' + rows.join('\n')]);
+    const h = r.hits.find((x) => x.start === 34 && x.strand === '+');
+    return [h.context, stops(r)];
+  };
+  test("STO-V1-01: a stop recoded in one CDS's own code is not hidden by a shorter out-of-frame CDS", async () => {
+    same(await call(q(1, 69, 'myco', 4), q(29, 46, 'other')), ['cds-recoded', [0, 0]]);
+  });
+  test('STO-V1-01: recoded in the shorter CDS, premature in the longer one', async () => {
+    same(await call(q(1, 69, 'long', 11), q(31, 69, 'short', 4)), ['cds-internal-inframe', [1, 0]]);
+  });
 };

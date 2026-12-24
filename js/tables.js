@@ -265,7 +265,9 @@
       var MITO = [
         [3, /saccharomyces cerevisiae|candida glabrata|nakaseomyces glabratus/],
         [4, /aspergillus|neurospora crassa|podospora anserina/],
-        [5, /\binsect|arthropod|drosophila|mosquito|\bfly\b|beetle|mollusc|mollusk|bivalv|nematode|caenorhabditis|\bc\. elegans|ascaris|crustacean|artemia|arachnid|\bapis\b|\bbee\b|\bant\b|\bbutterfly\b|\bmoth/],
+        // Genus names count anywhere; English group names only when they name
+        // the genome ("honey bee mitochondrion"), not "honey bee parasite".
+        [5, /drosophila|caenorhabditis|\bc\. elegans|ascaris|artemia|\bapis\b|\b(insecta?|arthropoda?|mosquito|fly|beetle|mollus[ck](a|an)?|bivalv(e|ia)|nematod[ae]|crustacean?|arachnida?|bee|ant|butterfly|moth)s?\)?\s+mitochondri/],
         [9, /sea urchin|starfish|echinoderm|strongylocentrotus/],
         [13, /ascidian|tunicate|\bciona\b|halocynthia/],
         // NCBI's own name for table 5, after the groups above that differ.
@@ -274,7 +276,13 @@
         // mitochondrion"), never as a bare word ("human whipworm").
         [2, /homo sapiens|mus musculus|rattus|danio|xenopus|gallus|bos taurus|\bvertebrat|\b(human|mouse|rat|zebrafish)\s+mitochondri/]
       ];
-      for (var m = 0; m < MITO.length; m++) if (MITO[m][1].test(m2)) return MITO[m][0];
+      // A fungus, parasite or pathogen often carries its host's or prey's name:
+      // no animal code from such text.
+      var notTheAnimal = /fung|parasit|pathogen/.test(s);
+      for (var m = 0; m < MITO.length; m++) {
+        if (notTheAnimal && MITO[m][0] !== 3 && MITO[m][0] !== 4) continue;
+        if (MITO[m][1].test(m2)) return MITO[m][0];
+      }
       return null;
     }
     if (!nuclear && /mitochond/.test(s)) return null;

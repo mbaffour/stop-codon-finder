@@ -83,9 +83,9 @@
   }
 
   /**
-   * One row per CDS feature. internalStops counts same-strand in-frame internal
-   * stops that fall within the CDS (i.e. hits classified 'cds-internal-inframe'
-   * whose featureId matches). Rows with internalStops>0 are flagged as possible
+   * One row per CDS feature. internalStops counts the same-strand in-frame
+   * premature stops of that CDS (every hit naming it in internalFeatureUids,
+   * whatever context the hit row has, plus split stops). Rows with internalStops>0 are flagged as possible
    * pseudogenes. Only meaningful when annotation features are present.
    */
   function buildGeneSummary(hits, features) {
