@@ -21,6 +21,7 @@
 
   var MAX_TABLE_ROWS = 5000;
   var RENDER_CHUNK = 500;
+  var MAX_CACHED_BASES = 2e7;
   var DEFAULT_TABLE_ID = (global.CodonTables && global.CodonTables.DEFAULT_ID) || 11;
 
   var CONTEXT_META = {
@@ -459,6 +460,7 @@
     state.runId++;
     state.run = null;
     state.summary = null;
+    state.scanCache = null;
     showResultsSection(false);
     var dispatch = global.CodonInput.dispatch(state.files);
 
@@ -748,6 +750,8 @@
   function activeStopSet() { return global.CodonTables.stopSet(shownTableId()); }
   function activeStops() { return global.CodonTables.get(shownTableId()).stops; }
 
+  function copyHit(h) { return Object.assign({}, h); }
+
   function runScan() {
     if (!state.records.length) return;
     state.runId++;
@@ -780,11 +784,23 @@
     global.ScanProgress.enter('parse', textChars); global.ScanProgress.report('parse', textChars);
 
     global.ScanProgress.enter('scan', totalBases * 6);
-    global.CodonScanner.scanAll(state.records, {
-      stopCodons: stopSet,
-      isCancelled: isCancelled,
-      onProgress: function (info) { if (isCancelled()) return; global.ScanProgress.report('scan', info.scannedUnits); }
-    }).then(function (scanResult) {
+    // The six-frame scan depends only on the sequences and the genetic code, so
+    // a mode or ORF-setting change reuses it. Hits are copied both ways because
+    // annotation writes on them. Not kept for very large inputs (memory).
+    var cache = state.scanCache;
+    var scanned = cache && cache.records === state.records && cache.tableId === tableId
+      ? Promise.resolve({ hits: cache.hits.map(copyHit), ambiguousBaseCount: cache.ambiguousBaseCount })
+      : global.CodonScanner.scanAll(state.records, {
+        stopCodons: stopSet,
+        isCancelled: isCancelled,
+        onProgress: function (info) { if (isCancelled()) return; global.ScanProgress.report('scan', info.scannedUnits); }
+      }).then(function (r) {
+        state.scanCache = !isCancelled() && totalBases <= MAX_CACHED_BASES
+          ? { records: state.records, tableId: tableId, hits: r.hits.map(copyHit), ambiguousBaseCount: r.ambiguousBaseCount }
+          : null;
+        return r;
+      });
+    scanned.then(function (scanResult) {
       if (isCancelled()) return;
       var hits = scanResult.hits;
       // Stable, zero-padded per-hit ids (stop_0001, ...) in scan order, shared
@@ -883,14 +899,15 @@
     showResultsSection(true);
     animateStatCounts();
 
-    var rows = getFilteredSortedDisplayHits().slice(0, MAX_TABLE_ROWS);
+    var filtered = getFilteredSortedDisplayHits();
+    var rows = filtered.slice(0, MAX_TABLE_ROWS);
     global.ScanProgress.enter('render', Math.max(1, rows.length));
     renderResultsTableChunked(rows, myId, function () {
       if (myId !== state.runId) return;
       global.ScanProgress.finish();
       showProgressPanel(false);
       state.scanning = false;
-      updateTableNote();
+      updateTableNote(filtered);
       announceSuccess();
     });
   }
@@ -2067,6 +2084,7 @@
     state.runId++;                 // kill any in-flight scan
     state.files = [];
     state.records = [];
+    state.scanCache = null;
     state.features = [];
     state.runFeatures = [];
     state.hits = [];
