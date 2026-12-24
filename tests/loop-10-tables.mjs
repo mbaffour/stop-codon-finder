@@ -49,4 +49,22 @@ export default ({ test, same, ctx, fs, path, here, assert }) => {
   test('STO-R1-09: header text picks a genetic code only when the lineage is certain', () => {
     for (const [text, want] of cases) same(CodonTables.organismToTable(text), want, text);
   });
+  test('STO-V1-02: "invertebrate" is not "vertebrate", and a host word is not the lineage', () => {
+    for (const [text, want] of [
+      ['invertebrate mitochondrion', 5],
+      ['Invertebrate mitochondrial genome', 5],
+      ['Invertebrate mitochondrion, complete genome', 5],
+      ['vertebrate mitochondrion', 2],
+      ['non-vertebrate mitochondrion', null],
+      ['Plasmodium falciparum (human malaria parasite) mitochondrion', null],
+      ['Trichuris trichiura (human whipworm) mitochondrion, complete genome', null],
+      ['Hymenolepis diminuta (rat tapeworm) mitochondrion', null],
+      ['Trypanosoma from tsetse fly mitochondrion', null],
+      ['Unknownia from mouse mitochondrion', null],
+      ['Unknownia mitochondrion, host: Homo sapiens', null],
+      ['mitochondrion Homo sapiens (human)', 2],
+      ['Mus musculus strain NOD mitochondrion', 2],
+      ['human mitochondrion', 2],
+    ]) same(CodonTables.organismToTable(text), want, text);
+  });
 };

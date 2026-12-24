@@ -253,6 +253,14 @@
     var nuclear = /nuclear gene|nuclear[- ]encoded|encoding mitochondrial/.test(s);
     var organelle = /mitochondrion|mitochondria\b|mitochondrial (genome|dna|chromosome)|;\s*mitochondrial|mitochondrial,? complete/.test(s);
     if (!nuclear && organelle) {
+      // Protozoan parasites, and anything that mentions a host, are not placed
+      // by the other names in the text: ask.
+      if (/plasmodium|trypanosom|leishmani|toxoplasm|babesia|theileria|\bhosts?\b|isolated from|(parasite|pathogen) of/.test(s)) {
+        return null;
+      }
+      // "from human", "of mouse" name a source, not the genome's owner.
+      var m2 = s.replace(/\b(from|in|of|on)\s+((a|an|the)\s+)?(human|mouse|rat|zebrafish)\b/g, ' ')
+        .replace(/\bnon[- ]vertebrat\w*/g, ' ');
       // [NCBI table, lineage words]. Order matters only between groups.
       var MITO = [
         [3, /saccharomyces cerevisiae|candida glabrata|nakaseomyces glabratus/],
@@ -260,9 +268,13 @@
         [5, /\binsect|arthropod|drosophila|mosquito|\bfly\b|beetle|mollusc|mollusk|bivalv|nematode|caenorhabditis|\bc\. elegans|ascaris|crustacean|artemia|arachnid|\bapis\b|\bbee\b|\bant\b|\bbutterfly\b|\bmoth/],
         [9, /sea urchin|starfish|echinoderm|strongylocentrotus/],
         [13, /ascidian|tunicate|\bciona\b|halocynthia/],
-        [2, /homo sapiens|\bhuman\b|mus musculus|\bmouse\b|rattus|\brat\b|danio|zebrafish|xenopus|gallus|bos taurus|vertebrat/]
+        // NCBI's own name for table 5, after the groups above that differ.
+        [5, /\binvertebrat/],
+        // A common name counts only when it names the genome itself ("human
+        // mitochondrion"), never as a bare word ("human whipworm").
+        [2, /homo sapiens|mus musculus|rattus|danio|xenopus|gallus|bos taurus|\bvertebrat|\b(human|mouse|rat|zebrafish)\s+mitochondri/]
       ];
-      for (var m = 0; m < MITO.length; m++) if (MITO[m][1].test(s)) return MITO[m][0];
+      for (var m = 0; m < MITO.length; m++) if (MITO[m][1].test(m2)) return MITO[m][0];
       return null;
     }
     if (!nuclear && /mitochond/.test(s)) return null;
