@@ -193,6 +193,10 @@
         (droppedIds.length > 5 ? ', …' : '') + '.');
     }
 
+    // Internal unique key per feature. Gene names, locus tags and ids repeat (or
+    // are missing), so hits, gene rows and the gene map join on this instead.
+    matched.forEach(function (f, i) { f.uid = 'u' + i; });
+
     result.records = records;
     result.features = matched;
     return result;

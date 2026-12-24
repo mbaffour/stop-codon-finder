@@ -372,6 +372,7 @@
         // credits each of them; the common single-claimant case keeps just
         // featureId (terminatorFeatureIds stays null).
         if (claimants.length > 1) {
+          result.terminatorFeatureUids = claimants.map(uidOf);
           var ids = [];
           for (var cj = 0; cj < claimants.length; cj++) {
             var fid = claimants[cj].id || claimants[cj].locusTag || claimants[cj].name;
@@ -544,7 +545,14 @@
     return false;
   }
 
+  // Join key between hits, gene rows and the gene map. CodonInput assigns `uid`;
+  // ORF ids are already unique. The fallbacks serve hand-built feature lists.
+  function uidOf(f) {
+    return f.uid != null ? f.uid : (f.id != null ? f.id : (f.locusTag != null ? f.locusTag : f.name));
+  }
+
   function applyName(result, feat) {
+    result.featureUid = uidOf(feat);
     result.geneName = feat.name || null;
     result.locusTag = feat.locusTag || null;
     result.product = feat.product || null;
@@ -591,12 +599,14 @@
             h.locusTag = c.locusTag;
             h.product = c.product;
             h.featureId = c.featureId;
+            h.featureUid = c.featureUid;
             h.inFrame = c.inFrame;
             h.recodingCandidate = c.recodingCandidate;
             h.recodedAA = c.recodedAA;
             // Only co-terminal terminator hits carry this (shared stop -> several
             // CDS); leave every other hit's shape unchanged (no new export field).
             if (c.terminatorFeatureIds) h.terminatorFeatureIds = c.terminatorFeatureIds;
+            if (c.terminatorFeatureUids) h.terminatorFeatureUids = c.terminatorFeatureUids;
           }
           onProgress({ done: i, total: total });
           if (i >= total) { resolve(); return; }
@@ -611,6 +621,7 @@
   }
 
   global.CodonAnnotate = {
+    uidOf: uidOf,
     buildIndex: buildIndex,
     querySegments: querySegments,
     assignTerminators: assignTerminators,

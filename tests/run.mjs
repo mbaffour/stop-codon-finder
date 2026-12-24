@@ -18,22 +18,58 @@ import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const JS = path.join(here, '..', 'js');
+// SCF_JS lets the same tests run against another copy of js/ (used to show that
+// a regression test fails on the code before its fix).
+const JS = process.env.SCF_JS || path.join(here, '..', 'js');
 
-const ctx = { console, setTimeout, clearTimeout, Promise, Object, Array, String, Number, Math, JSON, RegExp, Error, Date };
+const ctx = { console, setTimeout, clearTimeout, TextEncoder, Blob, document: {} };
 ctx.window = ctx;
 ctx.global = ctx;
 ctx.globalThis = ctx;
 vm.createContext(ctx);
 
-for (const f of ['tables.js', 'scanner.js', 'export.js', 'report.js']) {
+// Every logic module (app.js is UI orchestration and needs a real DOM).
+for (const f of ['tables.js', 'palettes.js', 'scanner.js', 'parser.js', 'genbank.js', 'gff.js', 'input.js',
+  'annotate.js', 'orf.js', 'xlsx.js', 'export.js', 'report.js', 'figurekey.js', 'viz.js', 'sample.js']) {
+  if (!fs.existsSync(path.join(JS, f))) continue;
   vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx, { filename: f });
 }
 
 const { CodonTables, CodonScanner, CodonExport, CodonReport } = ctx;
 
+const { CodonInput, CodonAnnotate, CodonORF, CodonGenBank, CodonXlsx, CodonViz, CodonPalettes } = ctx;
+
 const tests = [];
 function test(name, fn) { tests.push({ name, fn }); }
+// Values made inside the vm have other prototypes; compare them as plain data.
+const plain = (x) => JSON.parse(JSON.stringify(x));
+const same = (a, b, msg) => assert.deepEqual(plain(a), b, msg);
+
+// ---- synthetic fixtures (all generated here; no real data) ----------------
+const rc = (s) => CodonScanner.reverseComplement(s);
+const rep = (s, n) => s.repeat(n);
+function gbk(id, seq, feats, topology = 'linear') {
+  const lines = seq.toLowerCase().match(/.{1,60}/g).map((l, i) =>
+    String(i * 60 + 1).padStart(9) + ' ' + l.match(/.{1,10}/g).join(' '));
+  return `LOCUS       ${id} ${seq.length} bp    DNA     ${topology}   SYN 01-JAN-2026\n` +
+    `DEFINITION  synthetic.\nACCESSION   ${id}\nVERSION     ${id}.1\nFEATURES             Location/Qualifiers\n` +
+    `${feats}ORIGIN\n${lines.join('\n')}\n//\n`;
+}
+const cds = (loc, ...quals) => `     CDS             ${loc}\n` +
+  quals.map((q) => `                     /${q}\n`).join('');
+async function run(files, o = {}) {
+  const d = CodonInput.dispatch(files.map((t, i) => (typeof t === 'string' ? { name: 'f' + i, text: t } : t)));
+  const table = o.table || 11;
+  const scan = await CodonScanner.scanAll(d.records, { stopCodons: CodonTables.stopSet(table) });
+  const hits = CodonScanner.assignHitIds(scan.hits);
+  let feats = d.features;
+  if (o.orf) feats = feats.concat(CodonORF.predict(d.records, hits, { tableId: table, ...o.orf }).features);
+  await CodonAnnotate.annotate(hits, feats, { tableId: table, records: d.records });
+  const genes = CodonReport.buildGeneSummary(hits, feats, { records: d.records, tableId: table });
+  return { d, hits, feats, genes };
+}
+const proteins = (r, tableId = 11) => CodonExport.toFastaProtein(r.feats, r.d.records, { tableId })
+  .split('>').filter(Boolean).map((e) => e.split('\n').slice(1).join(''));
 
 // ---------------------------------------------------------------------------
 // SCF-2: NCBI table 15 (Blepharisma Nuclear, TAG -> Gln).
@@ -212,6 +248,14 @@ test('SCF-4: an empty context attribute is omitted entirely, a non-empty one is 
   const featureLine2 = gff2.split('\n').find((l) => l.split('\t')[2] === 'stop_codon');
   assert.ok(featureLine2.includes('context=ATGTAGCCC'), featureLine2);
 });
+
+// ---------------------------------------------------------------------------
+// LOOP-2026-12 regression tests
+// ---------------------------------------------------------------------------
+for (const f of fs.readdirSync(here).filter((n) => /^loop-.*\.mjs$/.test(n)).sort()) {
+  const mod = await import('./' + f);
+  mod.default({ test, assert, same, plain, run, proteins, gbk, cds, rc, rep, ctx, fs, path, here });
+}
 
 // ---------------------------------------------------------------------------
 // Runner

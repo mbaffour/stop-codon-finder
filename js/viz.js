@@ -374,9 +374,10 @@
   var DEFAULT_MAX_GENES = 8000; // hard render cap (E. coli ~4,318 CDS renders in full)
   var FOCUS_CAP = 600;          // add per-gene keyboard focus only below this count
 
-  // The stable key by which a hit's featureId identifies its feature. Mirrors
-  // annotate.applyName: id || locusTag || name.
-  function featureKey(f) { return f.id != null ? f.id : (f.locusTag != null ? f.locusTag : f.name); }
+  // Internal key a hit carries for its feature (featureUid); mirrors annotate.uidOf.
+  function featureKey(f) {
+    return f.uid != null ? f.uid : (f.id != null ? f.id : (f.locusTag != null ? f.locusTag : f.name));
+  }
 
   // A gene's frame lane, derived from its terminating stop hit when known
   // (exact), else computed from the 3'-terminal codon geometry (fallback for
@@ -415,10 +416,12 @@
     var termByKey = {};
     recHits.forEach(function (h) {
       if (h.context !== 'cds-terminator' && h.context !== 'orf-terminator') return;
-      if (h.featureId != null && termByKey[h.featureId] === undefined) termByKey[h.featureId] = h;
-      if (h.terminatorFeatureIds) {
-        for (var i = 0; i < h.terminatorFeatureIds.length; i++) {
-          var id = h.terminatorFeatureIds[i];
+      var key = h.featureUid != null ? h.featureUid : h.featureId;
+      if (key != null && termByKey[key] === undefined) termByKey[key] = h;
+      var shared = h.terminatorFeatureUids || h.terminatorFeatureIds;
+      if (shared) {
+        for (var i = 0; i < shared.length; i++) {
+          var id = shared[i];
           if (termByKey[id] === undefined) termByKey[id] = h;
         }
       }

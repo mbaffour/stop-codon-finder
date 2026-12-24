@@ -92,9 +92,10 @@
     var cds = features.filter(function (f) { return f.type === 'CDS'; });
     if (!cds.length) return [];
 
-    // Map featureId -> row; also build quick lookup for terminator codon.
+    // One row per CDS, joined on the feature's internal key (never on its name:
+    // repeated or missing names must not merge genes).
     var rows = [];
-    var byId = {};
+    var byId = Object.create(null);
     cds.forEach(function (f) {
       var length = 0;
       for (var s = 0; s < f.segments.length; s++) length += (f.segments[s].end - f.segments[s].start + 1);
@@ -111,14 +112,16 @@
         pseudogeneFlag: false
       };
       rows.push(row);
-      if (fid != null && byId[fid] === undefined) byId[fid] = row;
+      var key = f.uid != null ? f.uid : fid;
+      if (key != null && byId[key] === undefined) byId[key] = row;
     });
 
     for (var h = 0; h < hits.length; h++) {
       var hit = hits[h];
       if (hit.context === 'cds-internal-inframe') {
-        if (hit.featureId == null) continue;
-        var rowI = byId[hit.featureId];
+        var keyI = hit.featureUid != null ? hit.featureUid : hit.featureId;
+        if (keyI == null) continue;
+        var rowI = byId[keyI];
         if (rowI) rowI.internalStops++;
       } else if (hit.context === 'cds-terminator') {
         // A single terminator hit can terminate SEVERAL co-terminal CDS that
@@ -126,8 +129,8 @@
         // annotate records every one on hit.terminatorFeatureIds. Credit them
         // all so no co-terminal gene shows a false "no stop". Common case: the
         // hit has a single featureId and terminatorFeatureIds is absent.
-        var termIds = hit.terminatorFeatureIds ||
-          (hit.featureId != null ? [hit.featureId] : null);
+        var termIds = hit.terminatorFeatureUids || hit.terminatorFeatureIds ||
+          (hit.featureUid != null ? [hit.featureUid] : (hit.featureId != null ? [hit.featureId] : null));
         if (!termIds) continue;
         for (var ti = 0; ti < termIds.length; ti++) {
           var rowT = byId[termIds[ti]];
@@ -384,7 +387,10 @@
         doc.frameBreakdown.stops = extras.stops.slice();
       }
     }
-    return JSON.stringify(doc, null, 2);
+    // Internal join keys and scratch fields are not part of the export schema.
+    return JSON.stringify(doc, function (k, v) {
+      return (k === 'featureUid' || k === 'terminatorFeatureUids' || k === '_rpos') ? undefined : v;
+    }, 2);
   }
 
   // ---- Self-contained, printable HTML report ("report sheet") ----------
