@@ -78,7 +78,8 @@ separate proteins of a polycistronic transcript on ID-less rows under one
 Parent, give each an ID. GFF3 `partial=true` with `start_range`/`end_range` marks
 truncated ends: no Met is substituted at a truncated 5' end and no stop is
 claimed past a truncated 3' end. `partial=true` without a range does not say
-which end, so both count as truncated. Prodigal's `partial=10`/`01`/`11` and GTF's
+which end, so both count as truncated. The GENCODE/Ensembl tags `cds_start_NF` and
+`cds_end_NF` on a CDS row are read the same way, in GTF and GFF3. Prodigal's `partial=10`/`01`/`11` and GTF's
 `partial "true"` are **not** read: such a gene is treated as complete, so if it is
 cut at its 5' end and its first codon is an alternative start (GTG, TTG, ...), its
 exported protein starts with a wrong M, and a stop codon directly after a cut 3'

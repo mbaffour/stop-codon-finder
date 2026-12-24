@@ -36,5 +36,25 @@ export default ({ test, same, run, proteins, rc, rep }) => {
       const stop = r.hits.filter((h) => h.context === 'cds-terminator').map((h) => [h.codon, h.strand, h.start, h.end]);
       same([r.genes[0].terminatorCodon, stop], ['TAA', [['TAA', strand, ...(strand === '+' ? [67, 69] : [3, 5])]]]);
     });
+    // GENCODE/Ensembl: the tags name the biological end, on either strand.
+    for (const [kind, attrs] of [
+      ['GTF', (tags) => 'gene_id "g"; transcript_id "t"; ' + tags.map((t) => `tag "${t}";`).join(' ')],
+      ['GFF3', (tags) => 'ID=CDS:t;tag=' + tags.join(',')],
+    ]) {
+      test(`STO-V3-02 (${strand}, ${kind}): cds_start_NF keeps the first residue, cds_end_NF claims no following stop`, async () => {
+        const fwd = plus.replace('GTG', 'CTG'); // CTG is a start in table 1 but codes for L
+        const seq = strand === '+' ? fwd : rc(fwd);
+        const [a, b] = strand === '+' ? [1, 66] : [seq.length - 65, seq.length];
+        const got = async (...tags) => {
+          const r = await run(['>c\n' + seq, row('c', 'x', 'CDS', a, b, '.', strand, 0, attrs(['basic', ...tags]))], { table: 1 });
+          return [proteins(r)[0].slice(0, 4), r.genes[0].terminatorCodon];
+        };
+        same(await got(), ['MAAA', 'TAA'], 'complete');
+        same(await got('cds_start_NF', 'mRNA_start_NF'), ['LAAA', 'TAA'], 'start not found');
+        same(await got('mRNA_end_NF', 'cds_end_NF'), ['MAAA', null], 'end not found');
+        same(await got('cds_start_NF', 'cds_end_NF'), ['LAAA', null], 'both');
+        same(await got('mRNA_start_NF', 'mRNA_end_NF'), ['MAAA', 'TAA'], 'only the UTR is cut');
+      });
+    }
   }
 };

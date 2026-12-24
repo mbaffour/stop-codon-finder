@@ -56,13 +56,21 @@
     if (first(attrs.partial) === 'true') feat._partial = true;
     if (attrs.start_range && first(attrs.start_range) === '.') feat._openLow = true;
     if (attrs.end_range && attrs.end_range[1] === '.') feat._openHigh = true;
+    // GENCODE/Ensembl tags name the biological end: "NF" = not found.
+    var tags = [].concat(attrs.tag || []), minus = feat.strand === '-';
+    if (tags.indexOf('cds_start_NF') !== -1) feat[minus ? '_openHigh' : '_openLow'] = true;
+    if (tags.indexOf('cds_end_NF') !== -1) feat[minus ? '_openLow' : '_openHigh'] = true;
   }
 
   // GTF column 9: key "value"; key "value"; (or a bare number as the value).
   function isGtf(col9) { return /^\s*\w+\s+"/.test(col9) && !/^\s*[\w.]+=/.test(col9); }
   function parseGtfAttributes(col9) {
     var attrs = {}, re = /(\w+)\s+(?:"([^"]*)"|([^\s;]+))\s*;?/g, m;
-    while ((m = re.exec(col9))) if (!(m[1] in attrs)) attrs[m[1]] = m[2] !== undefined ? m[2] : m[3];
+    while ((m = re.exec(col9))) {
+      var val = m[2] !== undefined ? m[2] : m[3];
+      if (m[1] === 'tag') (attrs.tag || (attrs.tag = [])).push(val); // repeated, one value each
+      else if (!(m[1] in attrs)) attrs[m[1]] = val;
+    }
     return attrs;
   }
 
@@ -77,6 +85,7 @@
     out.product = a.product;
     out.protein_id = a.protein_id;
     out.transl_table = a.transl_table;
+    out.tag = a.tag;
     return out;
   }
 
