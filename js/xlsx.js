@@ -85,6 +85,8 @@
   // control/NUL byte.
   function xmlText(value) {
     var s = String(value == null ? '' : value);
+    // Most cells need nothing: skip the character-by-character copy for them.
+    if (!/[&<>"\x00-\x1f]/.test(s)) return s;
     var out = '';
     for (var i = 0; i < s.length; i++) {
       var ch = s.charAt(i);
