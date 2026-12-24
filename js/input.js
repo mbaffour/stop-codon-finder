@@ -27,10 +27,19 @@
 
   // A nucleotide file is mostly A/C/G/T/U/N, with at most a few letters outside
   // the IUPAC DNA alphabet. Protein and prose fail one of the two.
+  // Counted in a loop: collecting the letters with a regular expression needs an
+  // array entry per base, which crashed the tab on a 110 Mb sequence.
   function looksLikeNotDna(seq) {
     if (!seq.length) return false;
-    var other = (seq.match(/[^ACGTRYSWKMBDHVN]/g) || []).length;
-    var acgtn = (seq.match(/[ACGTN]/g) || []).length;
+    var other = 0, acgtn = 0;
+    for (var i = 0; i < seq.length; i++) {
+      switch (seq.charCodeAt(i)) {
+        case 65: case 67: case 71: case 84: case 78: acgtn++; break;      // A C G T N
+        case 82: case 89: case 83: case 87: case 75: case 77:             // R Y S W K M
+        case 66: case 68: case 72: case 86: break;                        // B D H V
+        default: other++;
+      }
+    }
     return other / seq.length > 0.05 || acgtn / seq.length < 0.5;
   }
 
