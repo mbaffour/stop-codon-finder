@@ -49,6 +49,15 @@
 
   function first(v) { return Array.isArray(v) ? v[0] : v; }
 
+  // NCBI's partial=true;start_range=.,N;end_range=N,. attributes. The ranges are
+  // coordinate-based ('.' = unbounded), whatever the strand. Rows of one spliced
+  // feature each carry their own, so they accumulate on the feature.
+  function notePartial(feat, attrs) {
+    if (first(attrs.partial) === 'true') feat._partial = true;
+    if (attrs.start_range && first(attrs.start_range) === '.') feat._openLow = true;
+    if (attrs.end_range && attrs.end_range[1] === '.') feat._openHigh = true;
+  }
+
   // GTF column 9: key "value"; key "value"; (or a bare number as the value).
   function isGtf(col9) { return /^\s*\w+\s+"/.test(col9) && !/^\s*[\w.]+=/.test(col9); }
   function parseGtfAttributes(col9) {
@@ -149,6 +158,7 @@
         f.segments.push({ start: lo, end: hi, phase: segPhase });
         if (lo < f.start) f.start = lo;
         if (hi > f.end) f.end = hi;
+        notePartial(f, attrs);
       } else {
         var feat = {
           seqId: seqId,
@@ -172,6 +182,7 @@
           partial5: false,
           partial3: false
         };
+        notePartial(feat, attrs);
         byKey[key] = feat;
         order.push(feat);
         if (id) idIndex[seqId + '\t' + id] = feat;
@@ -194,7 +205,13 @@
         ft.phase = (p5 === 0 || p5 === 1 || p5 === 2) ? p5 : null;
         // A leading non-zero phase means the CDS is 5'-partial.
         if (ft.phase) ft.partial5 = true;
+        // partial=true that says nothing about which end: trust neither.
+        var vague = ft._partial && !ft._openLow && !ft._openHigh;
+        var minus = ft.strand === '-';
+        if (vague || (minus ? ft._openHigh : ft._openLow)) ft.partial5 = true;
+        if (vague || (minus ? ft._openLow : ft._openHigh)) ft.partial3 = true;
       }
+      delete ft._partial; delete ft._openLow; delete ft._openHigh;
       var pg = ft.parent ? idIndex[ft.seqId + '\t' + ft.parent] : null;
       if ((!ft.name || !ft.locusTag) && pg) {
         if (!ft.name && pg.name) ft.name = pg.name;
