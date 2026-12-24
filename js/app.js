@@ -17,7 +17,7 @@
   // App version. Bumped with each dated fix/feature pass; see CHANGELOG.md.
   // Not tied to any package manifest (this repo has none) -- this constant is
   // the source of truth.
-  var APP_VERSION = '0.3.0';
+  var APP_VERSION = '0.3.1';
 
   var MAX_TABLE_ROWS = 5000;
   var RENDER_CHUNK = 500;

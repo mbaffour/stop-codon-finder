@@ -65,7 +65,7 @@ tagged with a **context**:
 A stop gets one context in the table: terminator, then in-frame internal, then
 recoded, then out of frame. The per-gene summary counts a premature stop for
 **every** CDS it cuts short, including one where the same triplet ends another
-gene.
+gene; in the hit table and exports that stop is listed once, as the terminator.
 
 A codon counts as in frame only when all three of its bases are consecutive
 coding positions. A stop split by an intron or frameshift join, or completed by
@@ -77,7 +77,10 @@ GFF3 and GTF are both read. CDS rows are merged into one gene by `ID` (GTF:
 separate proteins of a polycistronic transcript on ID-less rows under one
 Parent, give each an ID. GFF3 `partial=true` with `start_range`/`end_range` marks
 truncated ends: no Met is substituted at a truncated 5' end and no stop is
-claimed past a truncated 3' end. One sequence file and one annotation file are
+claimed past a truncated 3' end. Prodigal's `partial=10`/`01`/`11` is read the
+same way (first digit: low coordinate; second: high). `partial=true` without a
+range, and GTF's `partial "true"`, do not say which end, so both count as
+truncated. One sequence file and one annotation file are
 used at a time; to scan a chromosome and a plasmid together, put both sequences
 in one FASTA.
 

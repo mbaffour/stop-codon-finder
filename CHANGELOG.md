@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.1 — 2026-12 improvement loop, last round
+
+Fixes to 0.3.0, mostly problems 0.3.0 itself introduced. Neither version has been
+released. Bundled examples give the same results as 0.3.0.
+
+- Numbers change: truncated genes keep their own first residue when the file is from Prodigal (`partial=10`/`01`/`11`) or is a GTF with `partial "true"`. A gene cut at a contig edge whose first codon is GTG goes from `MAAA` back to `VAAA`, as in 0.2.0. No stop is claimed past a truncated 3' end (in the known-answer test `TAA` -> none); a stop inside the annotated range still counts (STO-V2-01).
+- Numbers change: headers with "mitochondrial gene encoding mitochondrial protein" select the mitochondrial code again (human: 1 -> 2, *Drosophila*: 1 -> 5). 0.3.0 had read them as nuclear genes, so TGA was called a stop (STO-R3-01).
+- Numbers change: "mitochondrial, complete cds", "mitochondrial DNA polymerase" (or helicase, ligase, ...) and "mitochondrial genome maintenance" no longer select a mitochondrial code, because the gene may be nuclear; the user is asked instead ("Homo sapiens superoxide dismutase 2, mitochondrial, complete cds" 2 -> no guess) (STO-R1-09).
+- Numbers change: when two sequence files are chosen together, an annotation already loaded is checked against the one that is scanned. Before, choosing `a.fa` and `b.fa` could scan `b.fa` with the genes of `a.gff3` (STO-V2-02).
+- A FASTA of about 110 Mb no longer crashes the browser tab, as it did in 0.3.0 (STO-V1-05).
+- Circular genomes with thousands of genes load as fast as in 0.2.0, within 0.1 s; the plot is unchanged (STO-R3-02).
+- Tests from 70 to 81.
+
 ## 0.3.0 — 2026-12 improvement loop
 
 See `LOOP-2026-12.md` for every finding. Gene-level results, exports and
@@ -14,7 +27,7 @@ Numbers changes (each has a test):
 - Numbers change: GTF, ID-less GFF3 CDS, ids repeated between contigs, circular GFF3 and pseudogene rows are read; e.g. 25 two-exon GTF genes are 25 CDS, not 50 (STO-R1-07, 23).
 - Numbers change: repeated FASTA ids are all scanned (`a`, `a_2`); an annotation for another genome is dropped rather than applied (STO-R1-15, 16).
 - Numbers change: exported proteins start with M at alternative start codons of complete genes (13 of 173 bundled proteins) and use U/O for Sec/Pyl (STO-R1-08).
-- Numbers change: yeast, plant, fungal, worm, insect and urchin mitochondria, and nuclear genes for mitochondrial proteins, are no longer scanned with table 2 from their headers (STO-R1-09).
+- Numbers change: yeast, plant, fungal, worm, insect and urchin mitochondria, and genes whose header says "nuclear gene", "nuclear-encoded" or "encoding mitochondrial", are no longer scanned with table 2 from their headers (STO-R1-09). The last of these also caught true mitochondrial genes; corrected in 0.3.1 (STO-R3-01).
 - Numbers change: tables 29, 30 and 32 are no longer read as table 11; table 27's context-dependent codon is TGA (STO-R1-10).
 - Numbers change: `join(complement(b),complement(a))` is read like `complement(join(a,b))` (STO-R1-19).
 - Numbers change: a premature stop is counted for every CDS it cuts short, not only the shortest one holding the triplet. Two nested in-frame CDS sharing a TAG go from 0 and 1 internal stops to 1 and 1. A hit also takes its context from all the genes over it, so under table 2 (forced on the bundled phages) 9 lambda, 3 phiX174 and 1 MS2 stops go from out of frame to recoded; bundled gene summaries are unchanged (STO-V1-01).
