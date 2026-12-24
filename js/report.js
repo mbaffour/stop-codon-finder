@@ -24,6 +24,7 @@
     options = options || {};
     var totalLength = 0;
     var gcCount = 0;
+    var ambiguousBases = 0; // N and other IUPAC codes: in the length, never in G+C
 
     for (var i = 0; i < records.length; i++) {
       var seq = records[i].seq || '';
@@ -31,6 +32,7 @@
       for (var j = 0; j < seq.length; j++) {
         var c = seq.charAt(j);
         if (c === 'G' || c === 'C') gcCount++;
+        else if (c !== 'A' && c !== 'T') ambiguousBases++;
       }
     }
 
@@ -66,6 +68,7 @@
       sequenceCount: records.length,
       totalLength: totalLength,
       gcCount: gcCount,
+      ambiguousBases: ambiguousBases,
       gcPercent: totalLength > 0 ? (gcCount / totalLength) * 100 : 0,
       totalStops: totalStops,
       byCodon: byCodon,

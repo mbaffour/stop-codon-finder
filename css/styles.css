@@ -1262,3 +1262,23 @@ h2 .help, h3 .help, .setting-label .help, .stat-label .help { vertical-align: mi
   flex: 1 1 100%; width: 100%; resize: vertical; padding: 6px 8px; font: inherit; font-size: 0.82rem;
   color: var(--text); background: var(--bg-subtle); border: 1px solid var(--border); border-radius: var(--radius-sm);
 }
+
+/* -------- Tooltips take no space until shown, and stay on narrow screens --- */
+.help[data-tip]::after, .help[data-tip]::before,
+.sci-note[data-tip]::after, .sci-note[data-tip]::before { display: none; }
+.help[data-tip]:hover::after, .help[data-tip]:focus-visible::after,
+.help[data-tip]:hover::before, .help[data-tip]:focus-visible::before,
+.sci-note[data-tip]:hover::after, .sci-note[data-tip]:focus-visible::after,
+.sci-note[data-tip]:hover::before, .sci-note[data-tip]:focus-visible::before { display: block; }
+@media (max-width: 640px) {
+  .help[data-tip]::after, .sci-note[data-tip]::after {
+    position: fixed; left: 12px; right: 12px; top: auto; bottom: 12px;
+    transform: none; width: auto; max-width: none;
+  }
+  .help[data-tip]::before, .sci-note[data-tip]::before { content: none; }
+}
+
+/* Must follow the entrance animation's own rule to override it. */
+@media (prefers-reduced-motion: reduce) {
+  #results-section:not([hidden]) > * { animation: none; }
+}

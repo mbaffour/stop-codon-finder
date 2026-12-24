@@ -17,7 +17,7 @@
   // App version. Bumped with each dated fix/feature pass; see CHANGELOG.md.
   // Not tied to any package manifest (this repo has none) -- this constant is
   // the source of truth.
-  var APP_VERSION = '0.2.0';
+  var APP_VERSION = '0.3.0';
 
   var MAX_TABLE_ROWS = 5000;
   var RENDER_CHUNK = 500;
@@ -1028,7 +1028,8 @@
     var cards = [];
     cards.push({ label: 'Sequences', value: fmtInt(ss.count) });
     cards.push({ label: 'Total length', value: fmtInt(s.totalLength) + ' bp' });
-    cards.push({ label: 'GC content', value: s.gcPercent.toFixed(1) + '%' });
+    cards.push({ label: 'GC content', value: s.gcPercent.toFixed(1) + '%',
+      sub: s.ambiguousBases ? fmtInt(s.ambiguousBases) + ' N/ambiguous bases count in the length' : null });
     cards.push({
       label: shownMode() === 'coding' ? 'Gene-terminating stops' : 'Total stop codons',
       value: fmtInt(s.totalStops), hero: true
