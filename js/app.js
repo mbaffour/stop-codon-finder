@@ -28,7 +28,7 @@
     'cds-internal-inframe':  { label: 'In-frame internal stop (readthrough candidate)', cls: 'ctx-cds-internal-inframe' },
     'cds-recoded':           { label: 'Recoded (Sec/Pyl or per-CDS code)', cls: 'ctx-cds-recoded' },
     'cds-internal-outframe': { label: 'Within CDS (out-of-frame)', cls: 'ctx-cds-internal-outframe' },
-    'within-noncoding-gene': { label: 'Non-coding gene',           cls: 'ctx-within-noncoding-gene' },
+    'within-noncoding-gene': { label: 'In a gene, outside its CDS', cls: 'ctx-within-noncoding-gene' },
     'intergenic':            { label: 'Intergenic',                cls: 'ctx-intergenic' },
     'orf-terminator':        { label: 'ORF terminator',            cls: 'ctx-orf-terminator' }
   };
@@ -781,6 +781,7 @@
         global.ScanProgress.enter('annot', hits.length);
         annotatePromise = global.CodonAnnotate.annotate(hits, features, {
           tableId: tableId, // honor per-feature /transl_table during classification
+          records: state.records,
           isCancelled: isCancelled,
           onProgress: function (p) { if (isCancelled()) return; global.ScanProgress.report('annot', p.done); }
         });
@@ -1228,7 +1229,9 @@
       intTd.appendChild(meterWrap);
       tr.appendChild(intTd);
 
-      appendCell(tr, r.terminatorCodon || '—');
+      appendCell(tr, (r.terminatorCodon || '—') +
+        (r.terminatorNote ? (r.terminatorNote.indexOf('poly') !== -1 ? ' (poly-A)' : ' (split)') : ''));
+      if (r.terminatorNote) tr.lastChild.title = r.terminatorNote;
       frag.appendChild(tr);
     });
     body.appendChild(frag);

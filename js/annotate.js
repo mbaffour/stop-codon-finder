@@ -5,11 +5,11 @@
  *   CodonAnnotate.buildIndex(features) -> index
  *   CodonAnnotate.assignTerminators(hits, features, ctx) -> Map<hit,feature>
  *   CodonAnnotate.annotate(hits, features, options) -> Promise<void>  // mutates hits
- *   CodonAnnotate.classifyHit(hit, index, strict, ctx, termMap) -> {context,...}
+ *   CodonAnnotate.classifyHit(hit, index, termMap, ctx) -> {context,...}
+ *   (annotate's options.records lets it find junction-split and poly-A stops)
  *
  * cds-terminator / orf-terminator are assigned by assignTerminators (a
- * CDS/ORF-driven pass where each feature claims exactly ONE 3'-terminal stop),
- * NOT by a per-hit ±3 tolerance test; classifyHit reads that map. This keeps the
+ * CDS/ORF-driven pass where each feature claims exactly ONE 3'-terminal stop); classifyHit reads that map. This keeps the
  * terminator count equal to the number of distinct true CDS terminators.
  *
  * The index is an augmented interval index: per (seqId,strand) an array of
@@ -143,55 +143,28 @@
     return feat._ord;
   }
 
-  // Compute the coding offset (0-based) of forward position within a CDS/ORF
-  // feature, accounting for splicing, in the feature's own 5'->3' direction.
-  // Returns null if the position is not inside any segment.
-  function codingOffset(feat, hs, he) {
-    var ordered = getOrdered(feat).ordered;
-    var acc = 0;
-    if (feat.strand === '+') {
-      // Walk segments in biological 5'->3' order. Offset measured from hs.
-      for (var i = 0; i < ordered.length; i++) {
-        var sg = ordered[i];
-        if (hs >= sg.start && hs <= sg.end) return acc + (hs - sg.start);
-        acc += (sg.end - sg.start + 1);
-      }
-      return null;
-    }
-    // '-' : biological 5'->3' order already (highest coord first). Measure from he.
-    for (var j = 0; j < ordered.length; j++) {
-      var sg2 = ordered[j];
-      if (he >= sg2.start && he <= sg2.end) return acc + (sg2.end - he);
-      acc += (sg2.end - sg2.start + 1);
-    }
-    return null;
+  // The three forward coordinates of a hit, in READING order. An origin-wrapping
+  // hit (end < start) spans the last base(s) of the replicon and the first; the
+  // replicon length follows from that (start + 2 - end).
+  function hitBases(hit) {
+    var L = hit.end < hit.start ? hit.start + 2 - hit.end : Infinity;
+    var p = [hit.start, hit.start + 1, hit.start + 2].map(function (x) { return x > L ? x - L : x; });
+    if (hit.strand === '-') p.reverse();
+    return p;
   }
 
-  // §5.3 terminator test for one CDS/ORF feature. Returns the coordinate
-  // distance of the match (0 = exact) or -1 when the hit is not this feature's
-  // terminating stop. The distance lets classifyHit pick the *closest* CDS when
-  // several overlapping/abutting genes are within tolerance (fixes the phiX174
-  // p07/p08 cross-attribution). The stop-INCLUDED branch additionally requires
-  // the hit to sit in the feature's reading frame, which rejects out-of-frame
-  // internal stops that merely happen to lie within ±tol of the 3' terminus.
-  function terminatorDist(feat, hs, he, strict) {
-    var three = getOrdered(feat).three;
-    var tol = strict ? 0 : 3;
-    var best = -1;
-    if (feat.strand === '+') {
-      // stop included: he===three (in-frame) ; stop excluded: hs===three+1
-      var dIncl = Math.abs(he - three);
-      if (dIncl <= tol && inReadingFrame(feat, hs, he)) best = dIncl;
-      var dExcl = Math.abs(hs - (three + 1));
-      if (dExcl <= tol && (best < 0 || dExcl < best)) best = dExcl;
-    } else {
-      // '-' : stop included: hs===three (in-frame) ; stop excluded: he===three-1
-      var dIncl2 = Math.abs(hs - three);
-      if (dIncl2 <= tol && inReadingFrame(feat, hs, he)) best = dIncl2;
-      var dExcl2 = Math.abs(he - (three - 1));
-      if (dExcl2 <= tol && (best < 0 || dExcl2 < best)) best = dExcl2;
+  // Every 0-based coding offset of a forward position within a feature, in the
+  // feature's own 5'->3' direction. Usually one; two where the segments of a
+  // ribosomal-slippage join overlap; none in an intron or outside.
+  function codingOffsets(feat, pos) {
+    var ordered = getOrdered(feat).ordered;
+    var acc = 0, out = [];
+    for (var i = 0; i < ordered.length; i++) {
+      var sg = ordered[i];
+      if (pos >= sg.start && pos <= sg.end) out.push(acc + (feat.strand === '-' ? sg.end - pos : pos - sg.start));
+      acc += (sg.end - sg.start + 1);
     }
-    return best;
+    return out;
   }
 
   // Phase (0/1/2) of the feature's 5'-most segment: bases to skip at the 5' end
@@ -203,13 +176,17 @@
     return (p === 1 || p === 2) ? p : 0;
   }
 
-  // True when the hit's coding-frame offset (adjusted for the feature's phase)
-  // is a multiple of 3 (i.e. it is an in-frame codon of the feature). Only
-  // meaningful for stop-included matches, where the hit lies inside the CDS.
-  function inReadingFrame(feat, hs, he) {
-    var off = codingOffset(feat, hs, he);
-    if (off === null) return false;
-    return (((off - framePhase(feat)) % 3) + 3) % 3 === 0;
+  // True when the hit is a codon of the feature: all three of its bases are
+  // consecutive coding positions (so none lies in an intron or past an end) and
+  // the first is on a codon boundary after the phase.
+  function inReadingFrame(feat, hit) {
+    var b = hitBases(hit), ph = framePhase(feat);
+    var o0 = codingOffsets(feat, b[0]), o1 = codingOffsets(feat, b[1]), o2 = codingOffsets(feat, b[2]);
+    for (var i = 0; i < o0.length; i++) {
+      var o = o0[i];
+      if (o1.indexOf(o + 1) !== -1 && o2.indexOf(o + 2) !== -1 && (((o - ph) % 3) + 3) % 3 === 0) return true;
+    }
+    return false;
   }
 
   // ---- Per-feature genetic code + recoding awareness -------------------
@@ -245,6 +222,8 @@
     var te = feat.translExcept;
     if (!te || !te.length) return null;
     for (var i = 0; i < te.length; i++) {
+      // aa:TERM is not a recoding: it marks a stop completed after transcription.
+      if (te[i].aa === 'TERM') continue;
       if (te[i].start <= he && te[i].end >= hs) return te[i].aa || 'recoded';
     }
     return null;
@@ -261,6 +240,83 @@
     var bCoding = (b.type === 'CDS' || b.type === 'ORF');
     if (aCoding !== bCoding) return aCoding ? a : b;
     return spanOf(a) <= spanOf(b) ? a : b;
+  }
+
+  // ---- Codons the genomic scan cannot see ------------------------------
+
+  // The feature's spliced coding sequence with the forward coordinate of each base.
+  function splicedBases(feat, rec) {
+    var ordered = getOrdered(feat).ordered;
+    var minus = feat.strand === '-';
+    var seq = '', pos = [];
+    for (var i = 0; i < ordered.length; i++) {
+      var a = Math.max(1, ordered[i].start), b = Math.min(rec.seq.length, ordered[i].end);
+      if (b < a) continue;
+      var piece = rec.seq.slice(a - 1, b);
+      seq += minus ? global.CodonScanner.reverseComplement(piece) : piece;
+      for (var k = 0; k <= b - a; k++) pos.push(minus ? b - k : a + k);
+    }
+    return { seq: seq, pos: pos };
+  }
+
+  function codingLength(feat) {
+    var n = 0;
+    for (var i = 0; i < feat.segments.length; i++) n += feat.segments[i].end - feat.segments[i].start + 1;
+    return n;
+  }
+
+  // /transl_except=(pos:...,aa:TERM): the stop is completed by polyadenylation.
+  function polyATerm(feat) {
+    var te = feat.translExcept || [];
+    for (var i = 0; i < te.length; i++) if (te[i].aa === 'TERM') return true;
+    return false;
+  }
+
+  // Walk each CDS's spliced sequence for the facts the genomic hit list cannot
+  // carry: stops whose three bases are not adjacent in the genome (split by an
+  // intron or a frameshift join) and stops completed by polyadenylation. Sets,
+  // afresh on every run (they depend on the genetic code):
+  //   feat.splitTerminator / feat.splitInternal (count) / feat.polyAStop
+  function inspectCds(features, records, ctx) {
+    var recById = Object.create(null);
+    (records || []).forEach(function (r) { recById[r.id] = r; });
+    features.forEach(function (feat) {
+      if (feat.type !== 'CDS') return;
+      feat.splitTerminator = null; feat.splitInternal = 0; feat.polyAStop = false;
+      var rec = recById[feat.seqId];
+      var polyA = polyATerm(feat);
+      if (!rec || !rec.seq || (feat.segments.length < 2 && !polyA)) return;
+      var sp = splicedBases(feat, rec);
+      var ph = framePhase(feat);
+      var rest = (sp.seq.length - ph) % 3;
+      // Only claim TAA when the genomic bases really are its beginning (T or TA).
+      if (polyA && rest > 0 && 'TAA'.indexOf(sp.seq.slice(-rest)) === 0) feat.polyAStop = true;
+      var L = rec.seq.length, step = feat.strand === '-' ? -1 : 1;
+      var adjacent = function (a, b) {
+        return b - a === step || (!!rec.circular && (b - a - step) % L === 0);
+      };
+      var stops = featureStops(feat, ctx);
+      if (!stops) return;
+      for (var i = ph; i + 3 <= sp.seq.length; i += 3) {
+        var p0 = sp.pos[i], p1 = sp.pos[i + 1], p2 = sp.pos[i + 2];
+        if (adjacent(p0, p1) && adjacent(p1, p2)) continue;
+        var codon = sp.seq.substr(i, 3);
+        if (!stops[codon] && !global.CodonScanner.resolveAmbiguousStop(codon, stops)) continue;
+        if (knownRecoding(feat, p0, p0) || knownRecoding(feat, p1, p1) || knownRecoding(feat, p2, p2)) continue;
+        if (i + 3 === sp.seq.length) feat.splitTerminator = codon;
+        else feat.splitInternal++;
+      }
+    });
+  }
+
+  // Whether the codon just past the CDS may be taken as its stop (annotation
+  // that leaves the stop out of the CDS, as GTF does). Not when the CDS is
+  // 3'-partial, ends in a partial codon, is completed by polyadenylation, or
+  // already ends in a stop split across a junction.
+  function stopMayFollow(feat) {
+    if (feat.type !== 'CDS') return true;
+    if (feat.partial3 || polyATerm(feat) || feat.splitTerminator) return false;
+    return (codingLength(feat) - framePhase(feat)) % 3 === 0;
   }
 
   // ---- CDS/ORF-driven terminator assignment ----------------------------
@@ -320,12 +376,12 @@
         for (var a = 0; a < inclCands.length; a++) {
           var hi = inclCands[a];
           if (feat.type === 'CDS' && !isStopInFeature(feat, hi.codon, ctx)) continue;
-          if (!inReadingFrame(feat, hi.start, hi.end)) continue;
+          if (!inReadingFrame(feat, hi)) continue;
           chosen = hi; break;
         }
       }
       // (b) stop-EXCLUDED: terminator is the codon immediately 3' of the CDS.
-      if (!chosen) {
+      if (!chosen && stopMayFollow(feat)) {
         var exclCands = exclMap[keyBase + T];
         if (exclCands) {
           for (var b = 0; b < exclCands.length; b++) {
@@ -343,7 +399,7 @@
     return termMap;
   }
 
-  function classifyHit(hit, index, strict, ctx, termMap) {
+  function classifyHit(hit, index, termMap, ctx) {
     var hs = hit.start, he = hit.end;
     var result = {
       context: 'intergenic',
@@ -351,22 +407,17 @@
       recodingCandidate: false, recodedAA: null, terminatorFeatureIds: null
     };
 
-    // Precedence 1: terminator, resolved by the CDS/ORF-driven assignment
-    // (assignTerminators) instead of a per-hit ±3 test. When a termMap is
-    // supplied (always, from annotate) it is AUTHORITATIVE: this hit is a
-    // terminator iff one—or several co-terminal—CDS/ORF claimed it as the stop
-    // at their true 3' end; otherwise it is NOT a terminator and falls through
-    // to its real context below. The legacy per-hit ±3 test further down runs
-    // only for standalone classifyHit callers that pass no termMap.
-    if (termMap) {
-      var claimants = termMap.get(hit);
-      if (claimants && claimants.length) {
-        // Name the hit after the most specific claiming feature.
-        var tf = claimants[0];
-        for (var ci = 1; ci < claimants.length; ci++) tf = moreSpecific(claimants[ci], tf);
-        result.context = (tf.type === 'ORF') ? 'orf-terminator' : 'cds-terminator';
-        applyName(result, tf);
-        result.inFrame = true;
+    // Precedence 1: terminator, as decided by assignTerminators (authoritative):
+    // this hit is a terminator iff one, or several co-terminal, CDS/ORF claimed
+    // it as the stop at their true 3' end.
+    var claimants = termMap && termMap.get(hit);
+    if (claimants && claimants.length) {
+      // Name the hit after the most specific claiming feature.
+      var tf = claimants[0];
+      for (var ci = 1; ci < claimants.length; ci++) tf = moreSpecific(claimants[ci], tf);
+      result.context = (tf.type === 'ORF') ? 'orf-terminator' : 'cds-terminator';
+      applyName(result, tf);
+      result.inFrame = true;
         // Genuine CO-TERMINAL genes share ONE stop codon (one terminator hit).
         // Record every CDS/ORF this single hit terminates so the per-gene summary
         // credits each of them; the common single-claimant case keeps just
@@ -380,65 +431,20 @@
           }
           if (ids.length > 1) result.terminatorFeatureIds = ids;
         }
-        return result;
-      }
+      return result;
     }
 
     var group = index.groups[keyOf(hit.seqId, hit.strand)];
     if (!group) return result;
 
-    // Origin-wrapping hit (found by the circular scanner): its forward span
-    // crosses the origin, so he < hs. Handle it separately -- the normal
-    // interval query assumes hs <= he.
-    if (he < hs) return classifyWrapHit(hit, group, strict, result, ctx, termMap);
-
-    // Expand the query a little so stop-excluded / adjacent terminators (which
-    // sit just outside the CDS) are still discovered.
-    var pad = strict ? 1 : 4;
-    var segs = querySegments(group, hs - pad, he + pad);
-    if (!segs.length) return result;
-
-    // Unique features from the matched segments.
-    var featSet = [];
-    var seen = {};
-    for (var i = 0; i < segs.length; i++) {
-      var f = segs[i].feat;
-      var fid = f._uid || (f._uid = ('f' + (classifyHit._n = (classifyHit._n || 0) + 1)));
-      if (!seen[fid]) { seen[fid] = 1; featSet.push(f); }
-    }
-
-    // Legacy per-hit terminator test: ONLY for standalone callers that passed no
-    // termMap. The annotate() pipeline always passes one (handled above), so
-    // this ±3 fallback never runs there and cannot reintroduce the tolerance
-    // artifacts it once produced. Among features whose terminator window the hit
-    // falls in, pick the CLOSEST, breaking ties by specificity.
-    if (!termMap) {
-      var termFeat = null, termIsOrf = false, termBest = Infinity;
-      for (var t = 0; t < featSet.length; t++) {
-        var ft = featSet[t];
-        if (ft.type !== 'CDS' && ft.type !== 'ORF') continue;
-        // A hit only terminates a CDS if it is actually a stop in THAT feature's
-        // genetic code (e.g. TGA is Trp, not a stop, in a transl_table=4 CDS).
-        if (ft.type === 'CDS' && !isStopInFeature(ft, hit.codon, ctx)) continue;
-        var d = terminatorDist(ft, hs, he, strict);
-        if (d < 0) continue;
-        var better = (!termFeat) || (d < termBest) || (d === termBest && moreSpecific(ft, termFeat) === ft);
-        if (better) { termBest = d; termFeat = ft; termIsOrf = (ft.type === 'ORF'); }
-      }
-      if (termFeat) {
-        result.context = termIsOrf ? 'orf-terminator' : 'cds-terminator';
-        applyName(result, termFeat);
-        result.inFrame = true;
-        return result;
-      }
-    }
-
-    // For internal/non-coding tests, restrict to features that actually overlap.
+    // Features sharing at least one base with the hit (two queries for a hit
+    // that wraps the origin).
+    var segs = he < hs
+      ? querySegments(group, hs, Infinity).concat(querySegments(group, 0, he))
+      : querySegments(group, hs, he);
     var overlapping = [];
-    for (var o = 0; o < featSet.length; o++) {
-      var fo = featSet[o];
-      // does the hit truly overlap any of fo's segments?
-      if (hs <= fo.end && he >= fo.start && featOverlaps(fo, hs, he)) overlapping.push(fo);
+    for (var o = 0; o < segs.length; o++) {
+      if (overlapping.indexOf(segs[o].feat) === -1) overlapping.push(segs[o].feat);
     }
     if (!overlapping.length) return result; // intergenic
 
@@ -449,8 +455,7 @@
       if (fc.type === 'CDS' || fc.type === 'ORF') bestCds = moreSpecific(fc, bestCds);
     }
     if (bestCds) {
-      var off = codingOffset(bestCds, hs, he);
-      var inFrame = (off !== null && (((off - framePhase(bestCds)) % 3) + 3) % 3 === 0);
+      var inFrame = inReadingFrame(bestCds, hit);
       result.inFrame = inFrame;
       applyName(result, bestCds);
       if (!inFrame) {
@@ -495,56 +500,6 @@
     return result; // intergenic
   }
 
-  // Classify an origin-wrapping hit (he < hs). Best-effort: label it a
-  // terminator only when a wrapping CDS/ORF's biological 3' end coincides with
-  // the junction codon; otherwise leave it intergenic. The essential fix is
-  // upstream (the circular scanner now *finds* this codon instead of dropping
-  // it); precise junction annotation is secondary.
-  function classifyWrapHit(hit, group, strict, result, ctx, termMap) {
-    // With a termMap, terminator status was already decided authoritatively by
-    // the CDS/ORF-driven assignment (checked in classifyHit before we arrive
-    // here). A wrap hit reaching this point was not claimed by any CDS/ORF, so
-    // it is intergenic — do NOT re-run a ±3 terminator test on it.
-    if (termMap) return result;
-    var hs = hit.start, he = hit.end;
-    var BIG = 1e15;
-    var segs = querySegments(group, hs, BIG).concat(querySegments(group, 0, he));
-    if (!segs.length) return result;
-
-    var featSet = [], seen = {};
-    for (var i = 0; i < segs.length; i++) {
-      var f = segs[i].feat;
-      var fid = f._uid || (f._uid = ('f' + (classifyHit._n = (classifyHit._n || 0) + 1)));
-      if (!seen[fid]) { seen[fid] = 1; featSet.push(f); }
-    }
-
-    var tol = strict ? 0 : 3;
-    var termFeat = null, termIsOrf = false, best = Infinity;
-    for (var t = 0; t < featSet.length; t++) {
-      var ft = featSet[t];
-      if (ft.type !== 'CDS' && ft.type !== 'ORF') continue;
-      if (ft.type === 'CDS' && !isStopInFeature(ft, hit.codon, ctx)) continue;
-      var od = getOrdered(ft);
-      if (!od.wraps) continue; // only a wrapping gene can terminate at a wrap codon
-      var d = Math.min(Math.abs(he - od.three), Math.abs(hs - od.three));
-      if (d <= tol && d < best) { best = d; termFeat = ft; termIsOrf = (ft.type === 'ORF'); }
-    }
-    if (termFeat) {
-      result.context = termIsOrf ? 'orf-terminator' : 'cds-terminator';
-      applyName(result, termFeat);
-      result.inFrame = true;
-    }
-    return result;
-  }
-
-  function featOverlaps(feat, hs, he) {
-    for (var i = 0; i < feat.segments.length; i++) {
-      var sg = feat.segments[i];
-      if (sg.end >= hs && sg.start <= he) return true;
-    }
-    return false;
-  }
-
   // Join key between hits, gene rows and the gene map. CodonInput assigns `uid`;
   // ORF ids are already unique. The fallbacks serve hand-built feature lists.
   function uidOf(f) {
@@ -561,7 +516,6 @@
 
   function annotate(hits, features, options) {
     options = options || {};
-    var strict = !!options.strict;
     var chunk = options.chunk || 20000;
     var onProgress = options.onProgress || function () {};
     var isCancelled = typeof options.isCancelled === 'function' ? options.isCancelled : function () { return false; };
@@ -580,6 +534,7 @@
       try {
         var index = buildIndex(features);
         hits = hits || [];
+        inspectCds(features || [], options.records, ctx);
         // One authoritative CDS/ORF-driven terminator pass up front: each CDS/ORF
         // claims its single true 3'-terminal stop (see assignTerminators). The
         // per-hit classification below just reads this map, so terminators are
@@ -593,7 +548,7 @@
           var end = Math.min(i + chunk, total);
           for (; i < end; i++) {
             var h = hits[i];
-            var c = classifyHit(h, index, strict, ctx, termMap);
+            var c = classifyHit(h, index, termMap, ctx);
             h.context = c.context;
             h.geneName = c.geneName;
             h.locusTag = c.locusTag;

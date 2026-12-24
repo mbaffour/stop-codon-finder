@@ -107,6 +107,7 @@
         length: length,
         internalStops: 0,
         terminatorCodon: null,
+        terminatorNote: null,
         featureId: fid,
         strand: f.strand,
         pseudogeneFlag: false
@@ -139,6 +140,18 @@
       }
     }
 
+    // Stops with no genomic hit (set by CodonAnnotate.annotate).
+    cds.forEach(function (f, i) {
+      var row = rows[i];
+      row.internalStops += f.splitInternal || 0;
+      if (f.splitTerminator) {
+        row.terminatorCodon = f.splitTerminator;
+        row.terminatorNote = 'split across a junction';
+      } else if (f.polyAStop) {
+        row.terminatorCodon = 'TAA';
+        row.terminatorNote = 'completed by polyadenylation';
+      }
+    });
     rows.forEach(function (r) { r.pseudogeneFlag = r.internalStops > 0; });
     return rows;
   }
@@ -261,7 +274,7 @@
   // ---- Per-gene summary as tabular text --------------------------------
   function geneSummaryHeader() {
     return ['gene', 'locus_tag', 'product', 'length_bp', 'internal_stops',
-      'terminator_codon', 'strand', 'pseudogene_flag', 'feature_id'];
+      'terminator_codon', 'strand', 'pseudogene_flag', 'feature_id', 'terminator_note'];
   }
   function geneSummaryCells(r) {
     return [
@@ -273,7 +286,8 @@
       r.terminatorCodon == null ? '' : r.terminatorCodon,
       r.strand == null ? '' : r.strand,
       r.pseudogeneFlag ? 'yes' : '',
-      r.featureId == null ? '' : r.featureId
+      r.featureId == null ? '' : r.featureId,
+      r.terminatorNote == null ? '' : r.terminatorNote
     ];
   }
   function geneSummaryToCSV(geneSummary) {
@@ -478,7 +492,7 @@
           r.product || '—',
           fmtInt(r.length),
           r.internalStops,
-          r.terminatorCodon || '—',
+          (r.terminatorCodon || '—') + (r.terminatorNote ? ' (' + r.terminatorNote + ')' : ''),
           r.strand || '—'
         ];
       });

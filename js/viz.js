@@ -543,7 +543,8 @@
         ? oseg.map(function (s) { return s.start.toLocaleString() + '–' + s.end.toLocaleString(); }).join(', ') + ' bp'
         : f.start.toLocaleString() + '–' + f.end.toLocaleString() + ' bp';
       var tipText = nm + ' · ' + f.type + ' · strand ' + (minus ? '−' : '+') + ' · frame ' + lane +
-        ' · ' + coords + ' · stop ' + (term ? term.codon : 'none detected');
+        ' · ' + coords + ' · stop ' + (term ? term.codon : f.splitTerminator ? f.splitTerminator + ' (split across a junction)'
+          : f.polyAStop ? 'TAA (completed by polyadenylation)' : 'none detected');
       var title = el('title'); title.textContent = tipText; g.appendChild(title);
       tipData[gi] = tipText;
 

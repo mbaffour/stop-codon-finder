@@ -262,6 +262,7 @@ for (const f of fs.readdirSync(here).filter((n) => /^loop-.*\.mjs$/.test(n)).sor
 // ---------------------------------------------------------------------------
 let pass = 0, fail = 0;
 for (const { name, fn } of tests) {
+  if (process.env.SCF_TRACE) console.log('RUN   ' + name);
   try {
     await fn();
     pass++;
