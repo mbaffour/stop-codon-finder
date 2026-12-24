@@ -13,4 +13,15 @@ export default ({ test, same, ctx }) => {
     same(ctx.CodonInput.mergeFiles([], [fa('a.fa'), gff('a.gff')]).skipped, []);
     same(ctx.CodonInput.mergeFiles([fa('a.fa')], [fa('b.fa')]).skipped, []);
   });
+  test('STO-V2-02: a loaded annotation is checked against the sequence file that is scanned', () => {
+    const gA = f('a.gff', 'gff-no-fasta', '##gff-version 3\n' + ['a', 'x', 'CDS', 1, 6, '.', '+', 0, 'ID=g'].join('\t'));
+    const pick = (...names) => {
+      const m = ctx.CodonInput.mergeFiles([fa('a.fa'), gA], names.map(fa));
+      return [m.files.map((x) => x.name).sort(), m.dropped, m.skipped.map((x) => x.name)];
+    };
+    same(pick('a.fa', 'b.fa'), [['b.fa'], 'a.gff', ['a.fa']]);
+    same(pick('b.fa', 'a.fa'), [['a.fa', 'a.gff'], null, ['b.fa']]);
+    same(pick('b.fa'), [['b.fa'], 'a.gff', []]);
+    same(pick('a.fa'), [['a.fa', 'a.gff'], null, []]);
+  });
 };

@@ -322,8 +322,9 @@
       files = files.filter(function (ef) { return isAnn(ef) !== isAnn(nf); });
       files.push(nf);
     });
-    var newSeq = incoming.filter(function (f) { return !isAnn(f); })[0];
-    if (hadSequence && newSeq && !incoming.some(isAnn)) {
+    // The new sequence file that is kept (the last one chosen), not one it replaced.
+    var newSeq = incoming.filter(function (f) { return !isAnn(f); }).pop();
+    if (hadSequence && newSeq && !incoming.some(isAnn) && files.some(isAnn)) {
       var ids = Object.create(null);
       parseOne(newSeq).records.forEach(function (r) { ids[firstToken(r.id)] = true; });
       files = files.filter(function (f) {
