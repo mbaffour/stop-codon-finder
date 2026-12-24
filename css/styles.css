@@ -1270,9 +1270,12 @@ h2 .help, h3 .help, .setting-label .help, .stat-label .help { vertical-align: mi
 .help[data-tip]:hover::before, .help[data-tip]:focus-visible::before,
 .sci-note[data-tip]:hover::after, .sci-note[data-tip]:focus-visible::after,
 .sci-note[data-tip]:hover::before, .sci-note[data-tip]:focus-visible::before { display: block; }
+/* On a phone the bubble spans its card, just under the "?" it belongs to.
+   (position: fixed would not do: the cards carry transforms.) */
 @media (max-width: 640px) {
+  .help, .sci-note { position: static; }
   .help[data-tip]::after, .sci-note[data-tip]::after {
-    position: fixed; left: 12px; right: 12px; top: auto; bottom: 12px;
+    left: 12px; right: 12px; top: auto; bottom: auto; margin-top: 24px;
     transform: none; width: auto; max-width: none;
   }
   .help[data-tip]::before, .sci-note[data-tip]::before { content: none; }
