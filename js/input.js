@@ -324,7 +324,12 @@
         return keep;
       });
     }
-    return { files: files.slice(-2), dropped: dropped };
+    // Files chosen together that another one of the same role replaced.
+    var skipped = incoming.filter(function (f) { return files.indexOf(f) === -1; }).map(function (f) {
+      return { name: f.name, annotation: isAnn(f),
+        used: incoming.filter(function (g) { return isAnn(g) === isAnn(f) && files.indexOf(g) !== -1; })[0].name };
+    });
+    return { files: files.slice(-2), dropped: dropped, skipped: skipped };
   }
 
   global.CodonInput = {

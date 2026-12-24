@@ -263,8 +263,10 @@
   function handleFileList(fileList) {
     var files = [];
     for (var i = 0; i < fileList.length && i < 2; i++) files.push(fileList[i]);
-    state.pendingWarning = fileList.length > 2
-      ? 'Only two files are read at a time: ' + (fileList.length - 2) + ' file(s) beyond the first two were ignored.' : '';
+    var extra = [];
+    for (var j = 2; j < fileList.length; j++) extra.push(fileList[j].name);
+    state.pendingWarning = extra.length
+      ? 'At most two files are read at a time (one sequence and one annotation). Not read: ' + extra.join(', ') + '.' : '';
     Promise.all(files.map(readFile)).then(function (objs) {
       addFiles(objs);
     }).catch(function (err) {
@@ -282,6 +284,12 @@
     state.files = merged.files;
     processLoaded();
     if (state.pendingWarning) { addWarning(state.pendingWarning); state.pendingWarning = ''; }
+    merged.skipped.forEach(function (s) {
+      addWarning(s.annotation
+        ? 'Only one annotation file is used at a time: ' + s.name + ' was not used (' + s.used + ' was).'
+        : 'Only one sequence file is scanned at a time: ' + s.name + ' was NOT scanned (' + s.used + ' was). ' +
+          'To scan both, put their sequences in one FASTA file.');
+    });
     if (merged.dropped) {
       addWarning('The previous annotation (' + merged.dropped + ') names none of the new sequences, so it was removed.');
     }
