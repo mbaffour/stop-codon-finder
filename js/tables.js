@@ -90,26 +90,33 @@
           diffs: { CTG: 'A' },                                altStarts: ['CTG'] },
     27: { name: 'Karyorelict Nuclear',
           diffs: { TAA: 'Q', TAG: 'Q' },                     altStarts: [],
-          ambiguousStops: ['TAA', 'TAG'],
-          note: 'Context-dependent code: TAA/TAG are read as Gln OR stop depending on ' +
-                'context and cannot be called from sequence alone. Only TGA is a definite stop.' },
+          // NCBI: TAA/TAG are always Gln; TGA is stop OR Trp. TGA stays scanned.
+          ambiguousStops: ['TGA'],
+          note: 'Context-dependent code: TGA is read as stop OR Trp depending on context, so ' +
+                'some TGA hits are sense codons. TAA and TAG always read as Gln.' },
     28: { name: 'Condylostoma Nuclear',
           diffs: { TAA: 'Q', TAG: 'Q', TGA: 'W' },           altStarts: [],
           ambiguousStops: ['TAA', 'TAG', 'TGA'],
           note: 'Context-dependent code: all three of TAA/TAG/TGA are read as sense OR stop ' +
                 'depending on context. No codon can be called a definite stop from sequence alone.' },
+    29: { name: 'Mesodinium Nuclear',
+          diffs: { TAA: 'Y', TAG: 'Y' },                     altStarts: [] },
+    30: { name: 'Peritrich Nuclear',
+          diffs: { TAA: 'E', TAG: 'E' },                     altStarts: [] },
     31: { name: 'Blastocrithidia Nuclear',
           diffs: { TAA: 'E', TAG: 'E', TGA: 'W' },           altStarts: [],
           ambiguousStops: ['TAA', 'TAG'],
           note: 'Context-dependent code: TAA/TAG are read as Glu OR stop depending on ' +
                 'context and cannot be called from sequence alone; TGA reads as Trp.' },
+    32: { name: 'Balanophoraceae Plastid',
+          diffs: { TAG: 'W' },                               altStarts: ['TTG', 'CTG', 'ATT', 'ATC', 'ATA', 'GTG'] },
     33: { name: 'Cephalodiscidae Mitochondrial',
           diffs: { TAA: 'Y', AGA: 'S', AGG: 'K', TGA: 'W' }, altStarts: ['GTG', 'TTG', 'CTG'] }
   };
 
   // Deterministic display order for the UI select. Context-dependent codes
   // (27/28/31) are listed last so the common set leads.
-  var ORDER = [1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 15, 16, 21, 22, 23, 24, 25, 26, 33, 27, 28, 31];
+  var ORDER = [1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 15, 16, 21, 22, 23, 24, 25, 26, 29, 30, 32, 33, 27, 28, 31];
 
   var DEFAULT_ID = 11;
 
@@ -221,7 +228,9 @@
    * a genetic code, and rule ORDER encodes priority so the most specific signal
    * wins (organellar/endosymbiont codes before generic nuclear/bacterial ones).
    *
-   * Only ids present in this build's ORDER (1,2,4,5,6,11,25) are ever returned.
+   * It returns null whenever the lineage is not certain, so the user is asked
+   * to choose instead of a wrong code being applied. Mitochondrial lineages are
+   * those listed in the "systematic range" of NCBI's genetic-code page.
    */
   function organismToTable(str) {
     if (str == null) return null;
@@ -239,29 +248,38 @@
     // was removed because it mis-mapped human immunoglobulin-lambda sequences.)
     var bacterialLike = /chloroplast|plastid|cyanobacter|\bbacteri|archae|\bphage\b|endosymbiont|candidatus|escherichia|\be\.?\s*coli\b|\bcoli\b|salmonella|bacillus|pseudomonas|streptococc|staphylococc|klebsiella|mycobacter|\bvibrio\b|clostridi/.test(s);
 
-    // 1) Mitochondrial genomes. "mitochond" is the trigger; pick the vertebrate
-    //    table (2) by default and the invertebrate table (5) only when an
-    //    invertebrate lineage is also named. Kept conservative on purpose.
-    //    Invertebrate keywords are word-boundaried (e.g. "\bbutterfly\b") so a
-    //    vertebrate whose name merely CONTAINS one -- "butterflyfish" is a fish
-    //    -- is not mis-mapped to the invertebrate table.
-    if (/mitochond/.test(s)) {
-      if (/invertebrate|insect|arthropod|drosophila|mosquito|\bfly\b|beetle|mollusc|mollusk|nematode|\bworm\b|annelid|crustacean|arachnid|\bbee\b|\bant\b|\bbutterfly\b|\bmoth/.test(s)) {
-        return 5;  // Invertebrate Mitochondrial
-      }
-      return 2;    // Vertebrate Mitochondrial (default for mitochondria)
+    // 1) Mitochondrial genomes. A nuclear gene whose product works in the
+    //    mitochondrion uses the nuclear code, so it is not one of these.
+    var nuclear = /nuclear gene|nuclear[- ]encoded|encoding mitochondrial/.test(s);
+    var organelle = /mitochondrion|mitochondria\b|mitochondrial (genome|dna|chromosome)|;\s*mitochondrial|mitochondrial,? complete/.test(s);
+    if (!nuclear && organelle) {
+      // [NCBI table, lineage words]. Order matters only between groups.
+      var MITO = [
+        [3, /saccharomyces cerevisiae|candida glabrata|nakaseomyces glabratus/],
+        [4, /aspergillus|neurospora crassa|podospora anserina/],
+        [5, /\binsect|arthropod|drosophila|mosquito|\bfly\b|beetle|mollusc|mollusk|bivalv|nematode|caenorhabditis|\bc\. elegans|ascaris|crustacean|artemia|arachnid|\bapis\b|\bbee\b|\bant\b|\bbutterfly\b|\bmoth/],
+        [9, /sea urchin|starfish|echinoderm|strongylocentrotus/],
+        [13, /ascidian|tunicate|\bciona\b|halocynthia/],
+        [2, /homo sapiens|\bhuman\b|mus musculus|\bmouse\b|rattus|\brat\b|danio|zebrafish|xenopus|gallus|bos taurus|vertebrat/]
+      ];
+      for (var m = 0; m < MITO.length; m++) if (MITO[m][1].test(s)) return MITO[m][0];
+      return null;
     }
+    if (!nuclear && /mitochond/.test(s)) return null;
+
+    // Candidate Division SR1 and Gracilibacteria reassign TGA (table 25).
+    if (/gracilibacteria|\bsr1\b/.test(s)) return 25;
 
     // 2) Mycoplasma / Spiroplasma / Ureaplasma clade (TGA = Trp) -> table 4.
     if (/mycoplasma|spiroplasma|ureaplasma|mesoplasma|entomoplasma|mollicut/.test(s)) {
       return 4;
     }
 
-    // 3) Ciliates with reassigned TAA/TAG -> Gln (table 6). Named genera plus a
-    //    generic "ciliate" keyword -- but only when the text is NOT also flagged
+    // 3) Ciliates with reassigned TAA/TAG -> Gln (table 6). Named genera only
+    //    (other ciliates use other codes), and only when the text is NOT also flagged
     //    bacterial-like, so a bacterium/endosymbiont that merely names a ciliate
     //    HOST does not inherit the ciliate code.
-    if (!bacterialLike && /tetrahymena|paramecium|oxytricha|stylonychia|\bciliate/.test(s)) {
+    if (!bacterialLike && /tetrahymena|paramecium|oxytricha|stylonychia/.test(s)) {
       return 6;
     }
 

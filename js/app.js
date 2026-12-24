@@ -504,6 +504,10 @@
 
     // Fold the precedence chain into an active table + provenance note.
     resolveTable();
+    if (state.headerTableId == null && state.declaredTableId == null && /mitochondri/i.test(collectHeaderText())) {
+      addWarning('The headers mention mitochondria but do not settle which genetic code applies. ' +
+        'Choose the translation table for this organism.');
+    }
 
     renderSlots();
     $('slots').hidden = false;

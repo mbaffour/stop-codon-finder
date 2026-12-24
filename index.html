@@ -512,7 +512,7 @@
               <tr><td>23 &mdash; <em>Thraustochytrium</em></td><td>a stramenopile mito.</td><td><code>TTA, TAA, TAG, TGA</code></td></tr>
             </tbody>
           </table>
-          <p>A handful of codes (NCBI tables 27, 28, 31) have <strong>context-dependent / ambiguous</strong> stops &mdash; the same codon is sometimes read through as an amino acid. These cannot be resolved from sequence alone, so this tool surfaces them as ambiguous rather than silently calling them. The stop set for whichever table you select is always shown in the caption under the genetic-code menu.</p>
+          <p>A handful of codes (NCBI tables 27, 28, 31) have <strong>context-dependent</strong> codons that are sometimes a stop and sometimes an amino acid, which sequence alone cannot resolve. In table 27 the dual codon is <code>TGA</code>: it is still listed as a stop, so some of those hits are read through. In tables 28 and 31 the dual codons are <em>not</em> listed as stops at all (table 28 therefore reports none); the caption under the menu names them. The stop set for whichever table you select is always shown in the caption under the genetic-code menu.</p>
         </div>
       </details>
 
