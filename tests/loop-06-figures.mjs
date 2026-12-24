@@ -46,4 +46,11 @@ export default ({ test, same, assert, ctx, fs, path, here }) => {
       }
     }
   });
+  test('STO-V1-06: the gene-arc swatch is as transparent as the arcs drawn', () => {
+    const viz = fs.readFileSync(path.join(process.env.SCF_JS || path.join(here, '..', 'js'), 'viz.js'), 'utf8');
+    const drawn = /'stroke-width': geneW,[^\n]*'stroke-opacity': ([\d.]+)/.exec(viz)[1];
+    const item = /shape: 'arc', opacity: ([\d.]+)/.exec(viz);
+    same(item && item[1], drawn);
+    assert.match(CodonFigure.keySVG([{ label: 'genes', paint: '#112233', shape: 'arc', opacity: 0.75 }]), /stroke-opacity="0.75"/);
+  });
 };

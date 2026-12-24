@@ -84,7 +84,8 @@
         return '<path d="M ' + x + ' ' + (y - 6) + ' L ' + (x + 11) + ' ' + y + ' L ' + x + ' ' + (y + 6) + ' Z"' + fill + '/>';
       case 'arc':
         return '<path d="M ' + x + ' ' + (y + 4) + ' Q ' + (x + 6) + ' ' + (y - 8) + ' ' + (x + 12) + ' ' + (y + 4) +
-          '" fill="none" stroke="' + it.paint + '" stroke-width="4"/>';
+          '" fill="none" stroke="' + it.paint + '" stroke-width="4"' +
+          (it.opacity ? ' stroke-opacity="' + it.opacity + '"' : '') + '/>';
       default:
         return '<rect x="' + x + '" y="' + (y - 6) + '" width="12" height="12"' + fill + '/>';
     }

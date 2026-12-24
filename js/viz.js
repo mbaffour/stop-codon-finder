@@ -404,7 +404,7 @@
     var items = global.CodonFigure.codonItems(stops, 'tick');
     ['+', '-'].forEach(function (strand) {
       if (strands[strand]) {
-        items.push({ label: 'genes, ' + (strand === '+' ? 'forward' : 'reverse') + ' strand', paint: strands[strand], shape: 'arc' });
+        items.push({ label: 'genes, ' + (strand === '+' ? 'forward' : 'reverse') + ' strand', paint: strands[strand], shape: 'arc', opacity: 0.75 });
       }
     });
     return finish(container, svg, opts, items);
