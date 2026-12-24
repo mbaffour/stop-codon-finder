@@ -77,10 +77,12 @@ GFF3 and GTF are both read. CDS rows are merged into one gene by `ID` (GTF:
 separate proteins of a polycistronic transcript on ID-less rows under one
 Parent, give each an ID. GFF3 `partial=true` with `start_range`/`end_range` marks
 truncated ends: no Met is substituted at a truncated 5' end and no stop is
-claimed past a truncated 3' end. Prodigal's `partial=10`/`01`/`11` is read the
-same way (first digit: low coordinate; second: high). `partial=true` without a
-range, and GTF's `partial "true"`, do not say which end, so both count as
-truncated. One sequence file and one annotation file are
+claimed past a truncated 3' end. `partial=true` without a range does not say
+which end, so both count as truncated. Prodigal's `partial=10`/`01`/`11` and GTF's
+`partial "true"` are **not** read: such a gene is treated as complete, so if it is
+cut at its 5' end and its first codon is an alternative start (GTG, TTG, ...), its
+exported protein starts with a wrong M, and a stop codon directly after a cut 3'
+end is taken as its terminator. One sequence file and one annotation file are
 used at a time; to scan a chromosome and a plasmid together, put both sequences
 in one FASTA.
 

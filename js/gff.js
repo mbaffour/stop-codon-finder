@@ -52,13 +52,8 @@
   // NCBI's partial=true;start_range=.,N;end_range=N,. attributes. The ranges are
   // coordinate-based ('.' = unbounded), whatever the strand. Rows of one spliced
   // feature each carry their own, so they accumulate on the feature.
-  // Prodigal writes partial=10 / 01 / 11 instead: first digit = the low end runs
-  // off the sequence, second digit = the high end does, whatever the strand.
   function notePartial(feat, attrs) {
-    var partial = first(attrs.partial);
-    if (partial === 'true') feat._partial = true;
-    if (partial === '10' || partial === '11') feat._openLow = true;
-    if (partial === '01' || partial === '11') feat._openHigh = true;
+    if (first(attrs.partial) === 'true') feat._partial = true;
     if (attrs.start_range && first(attrs.start_range) === '.') feat._openLow = true;
     if (attrs.end_range && attrs.end_range[1] === '.') feat._openHigh = true;
   }
@@ -82,7 +77,6 @@
     out.product = a.product;
     out.protein_id = a.protein_id;
     out.transl_table = a.transl_table;
-    out.partial = a.partial; // NCBI GTF: partial "true", which does not say which end
     return out;
   }
 

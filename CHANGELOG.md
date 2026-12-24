@@ -5,7 +5,7 @@
 Fixes to 0.3.0, mostly problems 0.3.0 itself introduced. Neither version has been
 released. Bundled examples give the same results as 0.3.0.
 
-- Numbers change: truncated genes keep their own first residue when the file is from Prodigal (`partial=10`/`01`/`11`) or is a GTF with `partial "true"`. A gene cut at a contig edge whose first codon is GTG goes from `MAAA` back to `VAAA`, as in 0.2.0. No stop is claimed past a truncated 3' end (in the known-answer test `TAA` -> none); a stop inside the annotated range still counts (STO-V2-01).
+- Known problem, not fixed: truncated genes from Prodigal (`partial=10`/`01`/`11`) and GTF genes marked `partial "true"` are still treated as complete, as in 0.3.0. One cut at its 5' end whose first codon is GTG is exported as `MAAA`; 0.2.0 gave the right `VAAA`. A fix was written for 0.3.1 and taken out again, because it dropped the real stop codon of GTF genes cut only at their 5' end (STO-V2-01, STO-V3-01).
 - Numbers change: headers with "mitochondrial gene encoding mitochondrial protein" select the mitochondrial code again (human: 1 -> 2, *Drosophila*: 1 -> 5). 0.3.0 had read them as nuclear genes, so TGA was called a stop (STO-R3-01).
 - Numbers change: "mitochondrial, complete cds", "mitochondrial DNA polymerase" (or helicase, ligase, ...) and "mitochondrial genome maintenance" no longer select a mitochondrial code, because the gene may be nuclear; the user is asked instead ("Homo sapiens superoxide dismutase 2, mitochondrial, complete cds" 2 -> no guess). The cost: a true mitochondrial gene worded the same way is asked about too ("Homo sapiens cytochrome b gene, mitochondrial, complete cds" 2 -> no guess, so table 11 with a warning until a code is chosen) (STO-R1-09).
 - Numbers change: when two sequence files are chosen together, an annotation already loaded is checked against the one that is scanned. Before, choosing `a.fa` and `b.fa` could scan `b.fa` with the genes of `a.gff3` (STO-V2-02).
@@ -26,7 +26,7 @@ Numbers changes (each has a test):
 - Numbers change: genes without unique ids keep their own terminator and internal stops (STO-R1-04).
 - Numbers change: GTF, ID-less GFF3 CDS, ids repeated between contigs, circular GFF3 and pseudogene rows are read; e.g. 25 two-exon GTF genes are 25 CDS, not 50 (STO-R1-07, 23).
 - Numbers change: repeated FASTA ids are all scanned (`a`, `a_2`); an annotation for another genome is dropped rather than applied (STO-R1-15, 16).
-- Numbers change: exported proteins start with M at alternative start codons of complete genes (13 of 173 bundled proteins) and use U/O for Sec/Pyl (STO-R1-08).
+- Numbers change: exported proteins start with M at alternative start codons of complete genes (13 of 173 bundled proteins) and use U/O for Sec/Pyl (STO-R1-08). Truncated genes marked only by Prodigal's `partial=` digits or GTF's `partial "true"` get this M too, wrongly (GTG: `VAAA` -> `MAAA`; STO-V2-01, open).
 - Numbers change: yeast, plant, fungal, worm, insect and urchin mitochondria, and genes whose header says "nuclear gene", "nuclear-encoded" or "encoding mitochondrial", are no longer scanned with table 2 from their headers (STO-R1-09). The last of these also caught true mitochondrial genes; corrected in 0.3.1 (STO-R3-01).
 - Numbers change: tables 29, 30 and 32 are no longer read as table 11; table 27's context-dependent codon is TGA (STO-R1-10).
 - Numbers change: `join(complement(b),complement(a))` is read like `complement(join(a,b))` (STO-R1-19).
