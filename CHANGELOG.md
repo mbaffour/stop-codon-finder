@@ -12,7 +12,7 @@ released. Bundled examples give the same results as 0.3.0.
 - Numbers change: when two sequence files are chosen together, an annotation already loaded is checked against the one that is scanned. Before, choosing `a.fa` and `b.fa` could scan `b.fa` with the genes of `a.gff3` (STO-V2-02).
 - A FASTA of about 110 Mb no longer crashes the browser tab, as it did in 0.3.0 (STO-V1-05).
 - Circular genomes with thousands of genes load as fast as in 0.2.0, within 0.1 s; the plot is unchanged (STO-R3-02).
-- Tests from 70 to 81.
+- Tests from 70 to 82.
 
 ## 0.3.0 — 2026-12 improvement loop
 
