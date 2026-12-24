@@ -269,13 +269,12 @@
   function addFiles(objs) {
     clearMessages();
     objs.forEach(function (f) { f.kind = global.CodonInput.detect(f.text); });
-    objs.forEach(function (nf) {
-      var role = fileRole(nf.kind);
-      state.files = state.files.filter(function (ef) { return fileRole(ef.kind) !== role; });
-      state.files.push(nf);
-    });
-    if (state.files.length > 2) state.files = state.files.slice(-2);
+    var merged = global.CodonInput.mergeFiles(state.files, objs);
+    state.files = merged.files;
     processLoaded();
+    if (merged.dropped) {
+      addWarning('The previous annotation (' + merged.dropped + ') names none of the new sequences, so it was removed.');
+    }
   }
 
   function loadExample(kind) {

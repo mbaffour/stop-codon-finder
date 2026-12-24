@@ -24,7 +24,8 @@
 (function (global) {
   'use strict';
 
-  var NONCODING_GENE_TYPES = { gene: 1, mRNA: 1, tRNA: 1, rRNA: 1, transcript: 1, ncRNA: 1, tmRNA: 1 };
+  var NONCODING_GENE_TYPES = { gene: 1, mRNA: 1, tRNA: 1, rRNA: 1, transcript: 1, ncRNA: 1, tmRNA: 1,
+    pseudogene: 1, ncRNA_gene: 1 };
 
   function keyOf(seqId, strand) { return seqId + '\u0000' + strand; }
 

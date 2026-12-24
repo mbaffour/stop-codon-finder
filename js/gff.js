@@ -15,7 +15,7 @@
 
   var KEEP_TYPES = {
     gene: 1, CDS: 1, mRNA: 1, tRNA: 1, rRNA: 1,
-    transcript: 1, ncRNA: 1, tmRNA: 1
+    transcript: 1, ncRNA: 1, tmRNA: 1, pseudogene: 1, ncRNA_gene: 1
   };
 
   function urlDecode(s) {
@@ -49,6 +49,28 @@
 
   function first(v) { return Array.isArray(v) ? v[0] : v; }
 
+  // GTF column 9: key "value"; key "value"; (or a bare number as the value).
+  function isGtf(col9) { return /^\s*\w+\s+"/.test(col9) && !/^\s*[\w.]+=/.test(col9); }
+  function parseGtfAttributes(col9) {
+    var attrs = {}, re = /(\w+)\s+(?:"([^"]*)"|([^\s;]+))\s*;?/g, m;
+    while ((m = re.exec(col9))) if (!(m[1] in attrs)) attrs[m[1]] = m[2] !== undefined ? m[2] : m[3];
+    return attrs;
+  }
+
+  // GTF names things by gene_id / transcript_id; map them onto the GFF3 fields.
+  function gtfToGff(a, type) {
+    var out = {};
+    var gene = type === 'gene';
+    out.ID = gene ? a.gene_id : a.transcript_id;
+    if (!gene) out.Parent = (type === 'transcript' || type === 'mRNA') ? a.gene_id : undefined;
+    out.gene = a.gene_name || a.gene_id;
+    out.locus_tag = a.locus_tag;
+    out.product = a.product;
+    out.protein_id = a.protein_id;
+    out.transl_table = a.transl_table;
+    return out;
+  }
+
   function parse(text) {
     var warnings = [];
     var records = [];
@@ -64,6 +86,8 @@
     var idIndex = {};     // ID -> feature (for parent inheritance)
     var strandWarned = false;
     var fastaText = null;
+    var skipped = 0;
+    var circular = {};    // seqId -> true (Is_circular=true)
 
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i];
@@ -77,7 +101,7 @@
       }
 
       var cols = line.split('\t');
-      if (cols.length < 8) continue; // not a feature line
+      if (cols.length < 8) { if (line.trim()) skipped++; continue; } // not a feature line
 
       var seqId = cols[0];
       var type = cols[2];
@@ -92,6 +116,7 @@
       var segPhase = /^[012]$/.test(phaseTok) ? parseInt(phaseTok, 10) : null;
       var attrCol = cols[8] || '';
 
+      if (/(?:^|;)\s*Is_circular=true/i.test(attrCol)) circular[seqId] = true;
       if (!KEEP_TYPES[type]) continue;
       if (isNaN(startNum) || isNaN(endNum)) {
         warnings.push('Skipped ' + type + ' row with bad coordinates in ' + seqId);
@@ -105,14 +130,16 @@
         strand = '+';
       }
 
-      var attrs = parseAttributes(attrCol);
+      var attrs = isGtf(attrCol) ? gtfToGff(parseGtfAttributes(attrCol), type) : parseAttributes(attrCol);
       var id = first(attrs.ID) || null;
       var parent = first(attrs.Parent) || null;
 
-      // Identity for merging: spliced CDS share ID+type+strand.
+      // Identity for merging: the exons of a spliced CDS share an ID, or (ID-less
+      // CDS rows) a Parent. Always per sequence: ids repeat between contigs.
       var key;
-      if (id) key = id + '||' + type + '||' + strand;
-      else key = seqId + '||' + type + '||' + strand + '||' + startNum + '||' + endNum;
+      if (id) key = [seqId, type, strand, 'id', id].join('\t');
+      else if (type === 'CDS' && parent) key = [seqId, type, strand, 'parent', parent].join('\t');
+      else key = [seqId, type, strand, startNum, endNum].join('\t');
 
       var lo = Math.min(startNum, endNum);
       var hi = Math.max(startNum, endNum);
@@ -147,7 +174,7 @@
         };
         byKey[key] = feat;
         order.push(feat);
-        if (id) idIndex[id] = feat;
+        if (id) idIndex[seqId + '\t' + id] = feat;
       }
     }
 
@@ -168,8 +195,8 @@
         // A leading non-zero phase means the CDS is 5'-partial.
         if (ft.phase) ft.partial5 = true;
       }
-      if ((!ft.name || !ft.locusTag) && ft.parent && idIndex[ft.parent]) {
-        var pg = idIndex[ft.parent];
+      var pg = ft.parent ? idIndex[ft.seqId + '\t' + ft.parent] : null;
+      if ((!ft.name || !ft.locusTag) && pg) {
         if (!ft.name && pg.name) ft.name = pg.name;
         if (!ft.locusTag && pg.locusTag) ft.locusTag = pg.locusTag;
         if (!ft.product && pg.product) ft.product = pg.product;
@@ -185,7 +212,12 @@
       records = recs;
     }
 
-    return { records: records, features: features, warnings: warnings };
+    if (skipped) {
+      warnings.push('Skipped ' + skipped + ' annotation line(s) that are not tab-delimited GFF3/GTF rows.');
+    }
+    records.forEach(function (r) { if (circular[r.id]) r.circular = true; });
+
+    return { records: records, features: features, warnings: warnings, circular: circular };
   }
 
   global.CodonGFF = {
