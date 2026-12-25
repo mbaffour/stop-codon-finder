@@ -66,8 +66,8 @@
     var notes = [];
     if (agg.uConverted > 0) notes.push('RNA input detected — ' + agg.uConverted + ' U base(s) were read as T');
     if (agg.lowercase > 0) notes.push(agg.lowercase + ' lowercase (soft-masked) base(s) were scanned as uppercase');
-    if (agg.gaps > 0) notes.push(agg.gaps + ' alignment gap/pad character(s) were removed');
-    if (agg.unexpected > 0) notes.push(agg.unexpected + ' unexpected non-nucleotide letter(s) were ignored');
+    if (agg.gaps > 0) notes.push(agg.gaps + ' alignment gap/pad character(s) were removed (positions refer to the ungapped sequence)');
+    if (agg.unexpected > 0) notes.push(agg.unexpected + ' letter(s) that are not nucleotide codes were kept in place as unknown bases');
     if (!notes.length) return null;
     return 'Sequence normalized: ' + notes.join('; ') + '.';
   }

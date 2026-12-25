@@ -54,8 +54,12 @@
     // Group hits by seqId | strand | frame.
     var groups = {};
     (hits || []).forEach(function (h) {
-      var k = h.seqId + '|' + h.strand + '|' + h.frame;
-      (groups[k] || (groups[k] = [])).push(h);
+      // ORFs are not joined across the origin, so a stop that straddles it
+      // closes no ORF.
+      if (h.end < h.start) return;
+      // The group keeps its own fields: ids may contain any character.
+      var k = h.seqId + '\u0000' + h.strand + h.frame;
+      (groups[k] || (groups[k] = { seqId: h.seqId, strand: h.strand, frame: h.frame, hits: [] })).hits.push(h);
     });
 
     var features = [];
@@ -63,10 +67,9 @@
 
     for (var key in groups) {
       if (!Object.prototype.hasOwnProperty.call(groups, key)) continue;
-      var parts = key.split('|');
-      var seqId = parts[0];
-      var strand = parts[1];
-      var frame = parseInt(parts[2], 10);
+      var seqId = groups[key].seqId;
+      var strand = groups[key].strand;
+      var frame = groups[key].frame;
       var rec = recById[seqId];
       if (!rec || !rec.seq) continue;
 
@@ -74,18 +77,14 @@
       var str = (strand === '+') ? rec.seq : rc(rec.seq);
       var frameOffset = frame - 1; // 0-based reading position of frame start
 
-      var groupHits = groups[key];
-
       // Reading-strand 0-based start position of each stop hit.
-      groupHits.forEach(function (h) {
-        h._rpos = (strand === '+') ? (h.start - 1) : (L - h.end);
-      });
-      groupHits.sort(function (a, b) { return a._rpos - b._rpos; });
+      var rpos = function (h) { return (strand === '+') ? (h.start - 1) : (L - h.end); };
+      var groupHits = groups[key].hits.slice().sort(function (a, b) { return rpos(a) - rpos(b); });
 
       var prevStopEnd = frameOffset; // reading position after previous stop (inclusive scan start)
       for (var gi = 0; gi < groupHits.length; gi++) {
         var stopHit = groupHits[gi];
-        var stopPos = stopHit._rpos;              // 0-based start of stop codon in reading strand
+        var stopPos = rpos(stopHit);              // 0-based start of stop codon in reading strand
         var regionStart = prevStopEnd;            // first candidate codon position
         var orfStartPos = -1;
 
@@ -125,6 +124,7 @@
               parent: null,
               partial5: false,
               partial3: false,
+              noStart: !requireStart,
               lengthNt: lengthNt
             });
           }

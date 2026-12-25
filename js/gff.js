@@ -15,7 +15,7 @@
 
   var KEEP_TYPES = {
     gene: 1, CDS: 1, mRNA: 1, tRNA: 1, rRNA: 1,
-    transcript: 1, ncRNA: 1, tmRNA: 1
+    transcript: 1, ncRNA: 1, tmRNA: 1, pseudogene: 1, ncRNA_gene: 1
   };
 
   function urlDecode(s) {
@@ -49,6 +49,46 @@
 
   function first(v) { return Array.isArray(v) ? v[0] : v; }
 
+  // NCBI's partial=true;start_range=.,N;end_range=N,. attributes. The ranges are
+  // coordinate-based ('.' = unbounded), whatever the strand. Rows of one spliced
+  // feature each carry their own, so they accumulate on the feature.
+  function notePartial(feat, attrs) {
+    if (first(attrs.partial) === 'true') feat._partial = true;
+    if (attrs.start_range && first(attrs.start_range) === '.') feat._openLow = true;
+    if (attrs.end_range && attrs.end_range[1] === '.') feat._openHigh = true;
+    // GENCODE/Ensembl tags name the biological end: "NF" = not found.
+    var tags = [].concat(attrs.tag || []), minus = feat.strand === '-';
+    if (tags.indexOf('cds_start_NF') !== -1) feat[minus ? '_openHigh' : '_openLow'] = true;
+    if (tags.indexOf('cds_end_NF') !== -1) feat[minus ? '_openLow' : '_openHigh'] = true;
+  }
+
+  // GTF column 9: key "value"; key "value"; (or a bare number as the value).
+  function isGtf(col9) { return /^\s*\w+\s+"/.test(col9) && !/^\s*[\w.]+=/.test(col9); }
+  function parseGtfAttributes(col9) {
+    var attrs = {}, re = /(\w+)\s+(?:"([^"]*)"|([^\s;]+))\s*;?/g, m;
+    while ((m = re.exec(col9))) {
+      var val = m[2] !== undefined ? m[2] : m[3];
+      if (m[1] === 'tag') (attrs.tag || (attrs.tag = [])).push(val); // repeated, one value each
+      else if (!(m[1] in attrs)) attrs[m[1]] = val;
+    }
+    return attrs;
+  }
+
+  // GTF names things by gene_id / transcript_id; map them onto the GFF3 fields.
+  function gtfToGff(a, type) {
+    var out = {};
+    var gene = type === 'gene';
+    out.ID = gene ? a.gene_id : a.transcript_id;
+    if (!gene) out.Parent = (type === 'transcript' || type === 'mRNA') ? a.gene_id : undefined;
+    out.gene = a.gene_name || a.gene_id;
+    out.locus_tag = a.locus_tag;
+    out.product = a.product;
+    out.protein_id = a.protein_id;
+    out.transl_table = a.transl_table;
+    out.tag = a.tag;
+    return out;
+  }
+
   function parse(text) {
     var warnings = [];
     var records = [];
@@ -64,6 +104,8 @@
     var idIndex = {};     // ID -> feature (for parent inheritance)
     var strandWarned = false;
     var fastaText = null;
+    var skipped = 0;
+    var circular = {};    // seqId -> true (Is_circular=true)
 
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i];
@@ -77,7 +119,7 @@
       }
 
       var cols = line.split('\t');
-      if (cols.length < 8) continue; // not a feature line
+      if (cols.length < 8) { if (line.trim()) skipped++; continue; } // not a feature line
 
       var seqId = cols[0];
       var type = cols[2];
@@ -92,6 +134,7 @@
       var segPhase = /^[012]$/.test(phaseTok) ? parseInt(phaseTok, 10) : null;
       var attrCol = cols[8] || '';
 
+      if (/(?:^|;)\s*Is_circular=true/i.test(attrCol)) circular[seqId] = true;
       if (!KEEP_TYPES[type]) continue;
       if (isNaN(startNum) || isNaN(endNum)) {
         warnings.push('Skipped ' + type + ' row with bad coordinates in ' + seqId);
@@ -105,14 +148,16 @@
         strand = '+';
       }
 
-      var attrs = parseAttributes(attrCol);
+      var attrs = isGtf(attrCol) ? gtfToGff(parseGtfAttributes(attrCol), type) : parseAttributes(attrCol);
       var id = first(attrs.ID) || null;
       var parent = first(attrs.Parent) || null;
 
-      // Identity for merging: spliced CDS share ID+type+strand.
+      // Identity for merging: the exons of a spliced CDS share an ID, or (ID-less
+      // CDS rows) a Parent. Always per sequence: ids repeat between contigs.
       var key;
-      if (id) key = id + '||' + type + '||' + strand;
-      else key = seqId + '||' + type + '||' + strand + '||' + startNum + '||' + endNum;
+      if (id) key = [seqId, type, strand, 'id', id].join('\t');
+      else if (type === 'CDS' && parent) key = [seqId, type, strand, 'parent', parent].join('\t');
+      else key = [seqId, type, strand, startNum, endNum].join('\t');
 
       var lo = Math.min(startNum, endNum);
       var hi = Math.max(startNum, endNum);
@@ -122,6 +167,7 @@
         f.segments.push({ start: lo, end: hi, phase: segPhase });
         if (lo < f.start) f.start = lo;
         if (hi > f.end) f.end = hi;
+        notePartial(f, attrs);
       } else {
         var feat = {
           seqId: seqId,
@@ -145,9 +191,10 @@
           partial5: false,
           partial3: false
         };
+        notePartial(feat, attrs);
         byKey[key] = feat;
         order.push(feat);
-        if (id) idIndex[id] = feat;
+        if (id) idIndex[seqId + '\t' + id] = feat;
       }
     }
 
@@ -167,9 +214,15 @@
         ft.phase = (p5 === 0 || p5 === 1 || p5 === 2) ? p5 : null;
         // A leading non-zero phase means the CDS is 5'-partial.
         if (ft.phase) ft.partial5 = true;
+        // partial=true that says nothing about which end: trust neither.
+        var vague = ft._partial && !ft._openLow && !ft._openHigh;
+        var minus = ft.strand === '-';
+        if (vague || (minus ? ft._openHigh : ft._openLow)) ft.partial5 = true;
+        if (vague || (minus ? ft._openLow : ft._openHigh)) ft.partial3 = true;
       }
-      if ((!ft.name || !ft.locusTag) && ft.parent && idIndex[ft.parent]) {
-        var pg = idIndex[ft.parent];
+      delete ft._partial; delete ft._openLow; delete ft._openHigh;
+      var pg = ft.parent ? idIndex[ft.seqId + '\t' + ft.parent] : null;
+      if ((!ft.name || !ft.locusTag) && pg) {
         if (!ft.name && pg.name) ft.name = pg.name;
         if (!ft.locusTag && pg.locusTag) ft.locusTag = pg.locusTag;
         if (!ft.product && pg.product) ft.product = pg.product;
@@ -185,7 +238,12 @@
       records = recs;
     }
 
-    return { records: records, features: features, warnings: warnings };
+    if (skipped) {
+      warnings.push('Skipped ' + skipped + ' annotation line(s) that are not tab-delimited GFF3/GTF rows.');
+    }
+    records.forEach(function (r) { if (circular[r.id]) r.circular = true; });
+
+    return { records: records, features: features, warnings: warnings, circular: circular };
   }
 
   global.CodonGFF = {

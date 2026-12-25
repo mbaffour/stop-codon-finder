@@ -9,14 +9,15 @@
  * name and a FASTA/ORF defline all cross-reference the same hit.
  *
  * Formats:
- *   toGFF3(hits, records, opts)          -> GFF3 text (1-based inclusive, phase 0)
+ *   toGFF3(hits, records, opts)          -> GFF3 text (1-based inclusive, phase '.')
  *   toBED(hits, opts)                    -> BED6 (or BED9 w/ itemRgb) 0-based half-open
  *   toFastaNucleotide(features, records) -> FASTA (.fna) of ORF/CDS nucleotides
  *   toFastaProtein(features, records, o) -> FASTA (.faa) translated per table
  *
  * Figure export (no libraries):
- *   downloadSVG(svgEl, filename)         -> standalone .svg (CSS vars inlined)
- *   downloadPNG(svgEl, filename, scale)  -> .png via an offscreen canvas
+ *   standaloneSVG(svgEl, schemeId)       -> standalone markup, light palette
+ *   downloadSVG(markup, filename)        -> .svg
+ *   downloadPNG(markup, filename)        -> .png via an offscreen canvas
  */
 (function (global) {
   'use strict';
@@ -45,28 +46,66 @@
 
   function signedFrame(h) { return (h.strand === '-' ? '-' : '+') + h.frame; }
 
+  // Column-9 attribute string shared by both the single-interval case and the
+  // two-part origin-wrapping case (SCF-3), so a wrapping hit's two rows carry
+  // byte-identical attributes (same ID, same everything else). `context` is
+  // only emitted when non-empty (SCF-4) and `transl_table` is only emitted
+  // when the caller supplied one (SCF-1), so this stays a no-op for callers
+  // that don't pass it.
+  function hitAttrs(h, id, tableId) {
+    var attrs = 'ID=' + gffEnc(id) +
+      ';Name=' + gffEnc(h.codon) +
+      ';codon=' + gffEnc(h.codon) +
+      ';frame=' + gffEnc(signedFrame(h));
+    if (h.context) attrs += ';context=' + gffEnc(h.context);
+    if (h.geneName) attrs += ';gene=' + gffEnc(h.geneName);
+    if (h.locusTag) attrs += ';locus_tag=' + gffEnc(h.locusTag);
+    if (h.name) attrs += ';stop_name=' + gffEnc(h.name);
+    if (tableId != null) attrs += ';transl_table=' + gffEnc(tableId);
+    return attrs;
+  }
+
   /**
    * hits + records -> GFF3 text.
-   * - Standalone stop codons: the phase column (col 8) is ALWAYS 0 (phase is
-   *   meaningless for an isolated 3 bp feature); the reading frame is carried in
-   *   the `frame` attribute instead, never in the phase column.
+   * - Standalone stop codons: the phase column (col 8) is `.` (GFF3 only
+   *   requires a phase for CDS features; this is not one). The reading frame
+   *   is carried in the `frame` attribute instead, never in the phase column.
    * - Origin-wrapping hits (end < start on a circular replicon) cannot be a
-   *   single 1-based interval and are omitted with a trailing comment.
+   *   single 1-based interval, so each is split into two rows sharing one
+   *   `ID` — one covering `start..<replicon length>`, one covering `1..end` —
+   *   which is the standard INSDC/GFF3 convention for origin-spanning
+   *   features (mirrors how a `join(3981..5386,1..136)` GenBank location is
+   *   represented). The circular landmark `region` feature (Is_circular=true)
+   *   already emitted below makes this interpretable by GFF3-aware tools.
+   * - options.tableId / options.tableName (SCF-1): when given, a
+   *   `# genetic code: table N — <name>` comment is emitted near the top and
+   *   every feature gets a `transl_table=<id>` attribute, so two GFF3 files
+   *   from the same FASTA under different tables are never textually
+   *   indistinguishable in provenance.
    */
   function toGFF3(hits, records, options) {
     options = options || {};
     hits = hits || [];
     records = records || [];
+    var tableId = options.tableId != null ? options.tableId : null;
+    var tableName = options.tableName || null;
+
+    var lenById = {};
+    records.forEach(function (r) { if (r && r.seq) lenById[r.id] = r.seq.length; });
 
     var lines = ['##gff-version 3'];
+    if (tableId != null) {
+      lines.push('# genetic code: table ' + tableId + (tableName ? ' — ' + tableName : ''));
+    }
+    if (options.scope) lines.push('# scope: ' + options.scope);
     records.forEach(function (r) {
-      if (r && r.seq) lines.push('##sequence-region ' + r.id + ' 1 ' + r.seq.length);
+      if (r && r.seq) lines.push('##sequence-region ' + gffEnc(r.id) + ' 1 ' + r.seq.length);
     });
     // Circular topology is expressed with a landmark `region` feature carrying
     // Is_circular=true (the GFF3-spec-sanctioned representation).
     records.forEach(function (r) {
       if (r && r.circular) {
-        lines.push([r.id, 'StopCodonFinder', 'region', 1, r.seq.length, '.', '+', '.',
+        lines.push([gffEnc(r.id), 'StopCodonFinder', 'region', 1, r.seq.length, '.', '+', '.',
           'ID=region_' + gffEnc(r.id) + ';Is_circular=true'].join('\t'));
       }
     });
@@ -74,19 +113,20 @@
     var wrapped = 0;
     for (var i = 0; i < hits.length; i++) {
       var h = hits[i];
-      if (h.end < h.start) { wrapped++; continue; } // origin-wrapping: not a single interval
-      var attrs = 'ID=' + gffEnc(h.id == null ? ('stop_' + (i + 1)) : h.id) +
-        ';Name=' + gffEnc(h.codon) +
-        ';codon=' + gffEnc(h.codon) +
-        ';frame=' + gffEnc(signedFrame(h)) +
-        ';context=' + gffEnc(h.context == null ? '' : h.context);
-      if (h.geneName) attrs += ';gene=' + gffEnc(h.geneName);
-      if (h.locusTag) attrs += ';locus_tag=' + gffEnc(h.locusTag);
-      if (h.name) attrs += ';stop_name=' + gffEnc(h.name);
-      lines.push([h.seqId, 'StopCodonFinder', 'stop_codon', h.start, h.end, '.', h.strand, '0', attrs].join('\t'));
+      var id = h.id == null ? ('stop_' + (i + 1)) : h.id;
+      var attrs = hitAttrs(h, id, tableId);
+      var seqIdCol = gffEnc(h.seqId);
+      if (h.end < h.start) {
+        wrapped++;
+        var recLen = lenById[h.seqId] != null ? lenById[h.seqId] : h.start;
+        lines.push([seqIdCol, 'StopCodonFinder', 'stop_codon', h.start, recLen, '.', h.strand, '.', attrs].join('\t'));
+        lines.push([seqIdCol, 'StopCodonFinder', 'stop_codon', 1, h.end, '.', h.strand, '.', attrs].join('\t'));
+        continue;
+      }
+      lines.push([seqIdCol, 'StopCodonFinder', 'stop_codon', h.start, h.end, '.', h.strand, '.', attrs].join('\t'));
     }
     if (wrapped) {
-      lines.push('# ' + wrapped + ' origin-wrapping stop codon(s) omitted (cannot be a single 1-based GFF3 interval).');
+      lines.push('# ' + wrapped + ' origin-wrapping stop codon(s) emitted as two-part features sharing one ID.');
     }
     return lines.join('\n') + '\n';
   }
@@ -116,10 +156,16 @@
   /**
    * hits -> BED text. BED is 0-based, half-open: chromStart = start - 1,
    * chromEnd = end (delegated to CodonScanner.coords.toBed so the off-by-one is
-   * owned in ONE place). Wrapping hits (toBed -> null) are skipped.
+   * owned in ONE place).
    *   BED6:  chrom start end name score strand
    *   BED9:  + thickStart thickEnd itemRgb   (options.bed9, colored by codon)
    * name defaults to the stable hit id, falling back to codon_strand.
+   * Origin-wrapping hits (toBed -> null) are split into two same-`name` rows
+   * (SCF-3), one covering `start..<replicon length>` and one covering
+   * `1..end`, using options.records to look up each replicon's length —
+   * mirroring the two-part GFF3 features toGFF3 emits for the same hits.
+   * options.tableId / options.tableName (SCF-1): when given, a
+   * `# genetic code: table N — <name>` comment is emitted near the top.
    */
   function toBED(hits, options) {
     options = options || {};
@@ -130,20 +176,39 @@
     var coords = (global.CodonScanner && global.CodonScanner.coords) || {
       toBed: function (h) { return h.end < h.start ? null : { chromStart: h.start - 1, chromEnd: h.end }; }
     };
+    var tableId = options.tableId != null ? options.tableId : null;
+    var tableName = options.tableName || null;
+    var lenById = {};
+    (options.records || []).forEach(function (r) { if (r && r.seq) lenById[r.id] = r.seq.length; });
 
     var lines = [];
+    if (tableId != null) {
+      lines.push('# genetic code: table ' + tableId + (tableName ? ' — ' + tableName : ''));
+    }
+    if (options.scope) lines.push('# scope: ' + options.scope);
     if (bed9) lines.push('track name="StopCodonFinder stops" itemRgb="On"');
     var wrapped = 0;
     for (var i = 0; i < hits.length; i++) {
       var h = hits[i];
-      var b = coords.toBed(h);
-      if (!b) { wrapped++; continue; }
       var name = (h.id != null && h.id !== '') ? h.id : (h.codon + '_' + (h.strand === '-' ? 'minus' : 'plus'));
+      var b = coords.toBed(h);
+      if (!b) {
+        wrapped++;
+        var recLen = lenById[h.seqId] != null ? lenById[h.seqId] : h.start;
+        var part1 = { chromStart: h.start - 1, chromEnd: recLen };
+        var part2 = { chromStart: 0, chromEnd: h.end };
+        [part1, part2].forEach(function (p) {
+          var row = [h.seqId, p.chromStart, p.chromEnd, name, 0, h.strand];
+          if (bed9) row.push(p.chromStart, p.chromEnd, codonRgb(h.codon, stops, palette));
+          lines.push(row.join('\t'));
+        });
+        continue;
+      }
       var row = [h.seqId, b.chromStart, b.chromEnd, name, 0, h.strand];
       if (bed9) row.push(b.chromStart, b.chromEnd, codonRgb(h.codon, stops, palette));
       lines.push(row.join('\t'));
     }
-    if (wrapped) lines.push('# ' + wrapped + ' origin-wrapping stop codon(s) omitted.');
+    if (wrapped) lines.push('# ' + wrapped + ' origin-wrapping stop codon(s) emitted as two-part features sharing one name.');
     return lines.join('\n') + '\n';
   }
 
@@ -224,11 +289,53 @@
     return out.join('\n') + (out.length ? '\n' : '');
   }
 
+  // /transl_except amino acids as one-letter codes.
+  var AA3 = { Ala: 'A', Arg: 'R', Asn: 'N', Asp: 'D', Cys: 'C', Gln: 'Q', Glu: 'E', Gly: 'G', His: 'H',
+    Ile: 'I', Leu: 'L', Lys: 'K', Met: 'M', Phe: 'F', Pro: 'P', Ser: 'S', Thr: 'T', Trp: 'W', Tyr: 'Y',
+    Val: 'V', Sec: 'U', Pyl: 'O' };
+
+  // Forward coordinate of each base of featureCodingSeq, in the same order.
+  function codingPositions(feat, rec) {
+    var ordered = (feat.orderedSegments && feat.orderedSegments.length) ? feat.orderedSegments
+      : feat.segments.slice().sort(function (a, b) { return feat.strand === '-' ? b.start - a.start : a.start - b.start; });
+    var pos = [];
+    for (var i = 0; i < ordered.length; i++) {
+      var a = Math.max(1, ordered[i].start), b = Math.min(rec.seq.length, ordered[i].end);
+      for (var k = 0; k <= b - a; k++) pos.push(feat.strand === '-' ? b - k : a + k);
+    }
+    return pos;
+  }
+
+  // What the ribosome does that a codon table does not say: a complete gene's
+  // alternative start codon is read as Met, and /transl_except residues
+  // (selenocysteine U, pyrrolysine O, ...) replace the table's reading.
+  function applyBiology(prot, seq, feat, rec, tableId) {
+    var phase = (feat.phase === 1 || feat.phase === 2) ? feat.phase : 0;
+    var aa = prot.split('');
+    if (!phase && !feat.partial5 && !feat.noStart && aa.length &&
+        global.CodonTables.get(tableId).allStarts.indexOf(seq.substr(0, 3)) !== -1) {
+      aa[0] = 'M';
+    }
+    var te = feat.translExcept || [];
+    var pos = te.length ? codingPositions(feat, rec) : [];
+    for (var i = 0; i < te.length; i++) {
+      var letter = AA3[te[i].aa];
+      if (!letter) continue;
+      for (var p = 0; p < pos.length; p++) {
+        if (pos[p] < te[i].start || pos[p] > te[i].end) continue;
+        var idx = Math.floor((p - phase) / 3);
+        if (idx >= 0 && idx < aa.length) aa[idx] = letter;
+        break;
+      }
+    }
+    return aa.join('');
+  }
+
   // Translate a 5'->3' coding string with the given NCBI table id, honoring a
   // leading phase (0/1/2, bases to skip before the first codon). One trailing
   // stop '*' is removed (it is the terminator, not part of the protein);
   // internal stops are kept as '*' because they are biologically informative.
-  function translateSeq(seq, tableId, phase) {
+  function translateSeq(seq, tableId, phase, keepStop) {
     if (!global.CodonTables) return '';
     var t = global.CodonTables.get(tableId);
     var start = (phase === 1 || phase === 2) ? phase : 0;
@@ -236,7 +343,7 @@
     for (var i = start; i + 3 <= seq.length; i += 3) {
       aa.push(t.translate(seq.substr(i, 3)));
     }
-    if (aa.length && aa[aa.length - 1] === '*') aa.pop();
+    if (!keepStop && aa.length && aa[aa.length - 1] === '*') aa.pop();
     return aa.join('');
   }
 
@@ -256,7 +363,7 @@
       if (!seq) return;
       // Per-feature /transl_table wins over the global run table.
       var tid = (f.translTable != null) ? f.translTable : defaultTable;
-      var prot = translateSeq(seq, tid, f.phase);
+      var prot = applyBiology(translateSeq(seq, tid, f.phase, true), seq, f, rec, tid).replace(/\*$/, '');
       if (!prot) return;
       out.push('>' + defline(f) + ' table=' + tid + '\n' + wrapSeq(prot, width));
     });
@@ -264,74 +371,60 @@
   }
 
   // ---- Publication figure export (SVG + PNG, no libraries) -------------
-  // CSS custom properties used inside the app's inline SVGs. They are read from
-  // the live document root and inlined onto the standalone <svg> so var() still
-  // resolves once the SVG is detached / rasterized.
-  var SVG_VARS = ['--codon-1', '--codon-2', '--codon-3', '--codon-4', '--codon-5', '--codon-6',
-    '--text', '--text-muted', '--border', '--border-strong', '--bg-elevated', '--bg-subtle', '--accent', '--accent-strong'];
-
-  function standaloneSVG(svgEl) {
+  // A figure file never depends on the page: the light palette of the chosen
+  // colour scheme is written in as concrete values, on white, in the app's font,
+  // whatever theme is on screen.
+  function standaloneSVG(svgEl, schemeId) {
     var clone = svgEl.cloneNode(true);
-    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-    clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
-    var cs = global.getComputedStyle(document.documentElement);
-    var decls = '';
-    for (var i = 0; i < SVG_VARS.length; i++) {
-      var v = cs.getPropertyValue(SVG_VARS[i]).trim();
-      if (v) decls += SVG_VARS[i] + ':' + v + ';';
-    }
-    var bg = (cs.getPropertyValue('--bg-elevated').trim()) || '#ffffff';
-    var style = document.createElementNS('http://www.w3.org/2000/svg', 'style');
-    // Setting the custom properties on the root svg selector makes every
-    // descendant's var(--codon-N) resolve in the standalone document.
-    style.textContent = 'svg{background:' + bg + ';' + decls + '}';
-    clone.insertBefore(style, clone.firstChild);
-    return '<?xml version="1.0" encoding="UTF-8"?>\n' + new global.XMLSerializer().serializeToString(clone);
-  }
-
-  function svgSize(svgEl) {
-    var w = 0, h = 0;
-    try { w = svgEl.width.baseVal.value; h = svgEl.height.baseVal.value; } catch (e) {}
-    if ((!w || !h) && svgEl.viewBox && svgEl.viewBox.baseVal) {
-      w = w || svgEl.viewBox.baseVal.width;
-      h = h || svgEl.viewBox.baseVal.height;
-    }
-    var box = svgEl.getBoundingClientRect ? svgEl.getBoundingClientRect() : null;
-    if ((!w || !h) && box) { w = w || box.width; h = h || box.height; }
-    return { w: w || 640, h: h || 360 };
-  }
-
-  function downloadSVG(svgEl, filename) {
-    if (!svgEl) return;
-    dl(filename, standaloneSVG(svgEl), 'image/svg+xml;charset=utf-8');
-  }
-
-  function downloadPNG(svgEl, filename, scale) {
-    if (!svgEl) return;
-    scale = scale || 2;
-    var str = standaloneSVG(svgEl);
     var size = svgSize(svgEl);
-    var blob = new Blob([str], { type: 'image/svg+xml;charset=utf-8' });
-    var url = URL.createObjectURL(blob);
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    clone.setAttribute('width', size.w);
+    clone.setAttribute('height', size.h);
+    clone.setAttribute('font-family', global.CodonFigure.FONT);
+    var bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    bg.setAttribute('width', size.w);
+    bg.setAttribute('height', size.h);
+    bg.setAttribute('fill', 'var(--bg-elevated)');
+    clone.insertBefore(bg, clone.firstChild);
+    return standaloneMarkup(new global.XMLSerializer().serializeToString(clone), schemeId);
+  }
+
+  function standaloneMarkup(markup, schemeId) {
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' +
+      global.CodonFigure.resolve(markup, global.CodonFigure.lightVars(schemeId));
+  }
+
+  // Figure units: the viewBox, so the file does not depend on the window width.
+  function svgSize(svgEl) {
+    var vb = (svgEl.getAttribute('viewBox') || '').split(/\s+/).map(Number);
+    return { w: vb[2] || 640, h: vb[3] || 360 };
+  }
+
+  function downloadSVG(markup, filename) {
+    dl(filename, markup, 'image/svg+xml;charset=utf-8');
+  }
+
+  function downloadPNG(markup, filename, onError, scale) {
+    scale = scale || 2;
+    var vb = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(markup);
+    var w = Number(vb[1]), h = Number(vb[2]);
+    var url = URL.createObjectURL(new Blob([markup], { type: 'image/svg+xml;charset=utf-8' }));
     var img = new Image();
+    var fail = function () { URL.revokeObjectURL(url); if (onError) onError(); };
     img.onload = function () {
       var canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(size.w * scale));
-      canvas.height = Math.max(1, Math.round(size.h * scale));
+      canvas.width = Math.max(1, Math.round(w * scale));
+      canvas.height = Math.max(1, Math.round(h * scale));
       var ctx = canvas.getContext('2d');
       ctx.setTransform(scale, 0, 0, scale, 0, 0);
-      ctx.drawImage(img, 0, 0, size.w, size.h);
+      ctx.drawImage(img, 0, 0, w, h);
       URL.revokeObjectURL(url);
       canvas.toBlob(function (out) {
-        if (!out) return;
-        var u2 = URL.createObjectURL(out);
-        var a = document.createElement('a');
-        a.href = u2; a.download = filename; a.style.display = 'none';
-        document.body.appendChild(a); a.click(); document.body.removeChild(a);
-        global.setTimeout(function () { URL.revokeObjectURL(u2); }, 2000);
+        if (!out) return fail();
+        dl(filename, out, 'image/png');
       }, 'image/png');
     };
-    img.onerror = function () { URL.revokeObjectURL(url); };
+    img.onerror = fail;
     img.src = url;
   }
 
@@ -347,6 +440,7 @@
     translateSeq: translateSeq,
     isExportable: isExportable,
     standaloneSVG: standaloneSVG,
+    standaloneMarkup: standaloneMarkup,
     downloadSVG: downloadSVG,
     downloadPNG: downloadPNG
   };

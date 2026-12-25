@@ -14,8 +14,14 @@
 (function (global, document) {
   'use strict';
 
+  // App version. Bumped with each dated fix/feature pass; see CHANGELOG.md.
+  // Not tied to any package manifest (this repo has none) -- this constant is
+  // the source of truth.
+  var APP_VERSION = '0.3.1';
+
   var MAX_TABLE_ROWS = 5000;
   var RENDER_CHUNK = 500;
+  var MAX_CACHED_BASES = 2e7;
   var DEFAULT_TABLE_ID = (global.CodonTables && global.CodonTables.DEFAULT_ID) || 11;
 
   var CONTEXT_META = {
@@ -23,8 +29,8 @@
     'cds-internal-inframe':  { label: 'In-frame internal stop (readthrough candidate)', cls: 'ctx-cds-internal-inframe' },
     'cds-recoded':           { label: 'Recoded (Sec/Pyl or per-CDS code)', cls: 'ctx-cds-recoded' },
     'cds-internal-outframe': { label: 'Within CDS (out-of-frame)', cls: 'ctx-cds-internal-outframe' },
-    'within-noncoding-gene': { label: 'Non-coding gene',           cls: 'ctx-within-noncoding-gene' },
-    'intergenic':            { label: 'Intergenic',                cls: 'ctx-intergenic' },
+    'within-noncoding-gene': { label: 'In a gene, outside its CDS', cls: 'ctx-within-noncoding-gene' },
+    'intergenic':            { label: 'Intergenic (same strand)',     cls: 'ctx-intergenic' },
     'orf-terminator':        { label: 'ORF terminator',            cls: 'ctx-orf-terminator' }
   };
 
@@ -55,13 +61,19 @@
     requireStart: true,   // ORF definition: true = start-to-stop (default), false = stop-to-stop
     hits: [],
     displayHits: [],
+    run: null,            // CodonRun snapshot of what produced the results on screen
+    loadWarnings: [],     // from reading the files; kept until the next load
+    runWarnings: [],      // from the last scan; replaced by each scan
+    pendingWarning: '',   // raised before loading, shown with the load warnings
+    tableStart: 0,        // first row of the results table's current page
     summary: null,
     geneSummary: [],
     columns: [],
     runId: 0,
     scanning: false,
     vizRecordId: null,     // which sequence the genome-map card is showing
-    vizSvgs: {},           // { frame|density|circular : <svg> } for figure export
+    vizSvgs: {},           // { figure name : <svg> } for figure and key export
+    showKey: true,         // place the legend key on the figures
     fileBaseName: 'stop_codon_report',
     sort: { key: 'start', dir: 'asc' },
     geneSort: { key: 'internalStops', dir: 'desc' },
@@ -186,17 +198,19 @@
 
   function showError(msg) { $('error-message').textContent = msg; $('error-banner').hidden = false; }
   function clearError() { $('error-banner').hidden = true; }
-  function showWarning(msg) { $('warning-message').textContent = msg; $('warning-banner').hidden = false; }
-  function addWarning(msg) {
-    var el = $('warning-message');
-    el.textContent = (el.textContent && !$('warning-banner').hidden) ? (el.textContent + ' ' + msg) : msg;
-    $('warning-banner').hidden = false;
+  // Load warnings and run warnings are kept apart: a rescan replaces its own.
+  function renderWarnings() {
+    var all = state.loadWarnings.concat(state.runWarnings);
+    $('warning-message').textContent = all.join(' ');
+    $('warning-banner').hidden = !all.length;
   }
-  function clearWarning() { $('warning-banner').hidden = true; }
+  function addWarning(msg) { state.loadWarnings.push(msg); renderWarnings(); }
+  function addRunWarning(msg) { state.runWarnings.push(msg); renderWarnings(); }
+  function clearWarning() { state.loadWarnings = []; state.runWarnings = []; renderWarnings(); }
   function showInfo(msg) { $('info-message').textContent = msg; $('info-banner').hidden = false; }
   function clearInfo() { $('info-banner').hidden = true; }
   function showSuccess(msg) { $('success-message').textContent = msg; $('success-banner').hidden = false; }
-  function clearSuccess() { $('success-banner').hidden = true; }
+  function clearSuccess() { $('success-banner').hidden = true; $('load-result').hidden = true; }
   function clearMessages() { clearError(); clearWarning(); clearInfo(); clearSuccess(); }
 
   function announce(msg) {
@@ -250,7 +264,10 @@
   function handleFileList(fileList) {
     var files = [];
     for (var i = 0; i < fileList.length && i < 2; i++) files.push(fileList[i]);
-    if (fileList.length > 2) showWarning('More than two files were provided; using the first two.');
+    var extra = [];
+    for (var j = 2; j < fileList.length; j++) extra.push(fileList[j].name);
+    state.pendingWarning = extra.length
+      ? 'At most two files are read at a time (one sequence and one annotation). Not read: ' + extra.join(', ') + '.' : '';
     Promise.all(files.map(readFile)).then(function (objs) {
       addFiles(objs);
     }).catch(function (err) {
@@ -264,13 +281,19 @@
   function addFiles(objs) {
     clearMessages();
     objs.forEach(function (f) { f.kind = global.CodonInput.detect(f.text); });
-    objs.forEach(function (nf) {
-      var role = fileRole(nf.kind);
-      state.files = state.files.filter(function (ef) { return fileRole(ef.kind) !== role; });
-      state.files.push(nf);
-    });
-    if (state.files.length > 2) state.files = state.files.slice(-2);
+    var merged = global.CodonInput.mergeFiles(state.files, objs);
+    state.files = merged.files;
     processLoaded();
+    if (state.pendingWarning) { addWarning(state.pendingWarning); state.pendingWarning = ''; }
+    merged.skipped.forEach(function (s) {
+      addWarning(s.annotation
+        ? 'Only one annotation file is used at a time: ' + s.name + ' was not used (' + s.used + ' was).'
+        : 'Only one sequence file is scanned at a time: ' + s.name + ' was NOT scanned (' + s.used + ' was). ' +
+          'To scan both, put their sequences in one FASTA file.');
+    });
+    if (merged.dropped) {
+      addWarning('The previous annotation (' + merged.dropped + ') names none of the new sequences, so it was removed.');
+    }
   }
 
   function loadExample(kind) {
@@ -433,9 +456,15 @@
 
   function processLoaded() {
     clearMessages();
+    // Results of the previous files must not be exportable under the new ones.
+    state.runId++;
+    state.run = null;
+    state.summary = null;
+    state.scanCache = null;
+    showResultsSection(false);
     var dispatch = global.CodonInput.dispatch(state.files);
 
-    if (dispatch.warnings && dispatch.warnings.length) showWarning(dispatch.warnings.join(' '));
+    if (dispatch.warnings) dispatch.warnings.forEach(addWarning);
 
     if (dispatch.errors && dispatch.errors.length) {
       state.records = [];
@@ -500,6 +529,10 @@
 
     // Fold the precedence chain into an active table + provenance note.
     resolveTable();
+    if (state.headerTableId == null && state.declaredTableId == null && /mitochondri/i.test(collectHeaderText())) {
+      addWarning('The headers mention mitochondria but do not settle which genetic code applies. ' +
+        'Choose the translation table for this organism.');
+    }
 
     renderSlots();
     $('slots').hidden = false;
@@ -711,8 +744,13 @@
   function showProgressPanel(v) { $('progress-section').hidden = !v; }
   function showResultsSection(v) { $('results-section').hidden = !v; }
 
-  function activeStopSet() { return global.CodonTables.stopSet(state.activeTableId); }
-  function activeStops() { return global.CodonTables.get(state.activeTableId).stops; }
+  // The genetic code of the results on screen (the controls may have moved on).
+  function shownTableId() { return state.run ? state.run.activeTableId : state.activeTableId; }
+  function shownMode() { return state.run ? state.run.mode : state.mode; }
+  function activeStopSet() { return global.CodonTables.stopSet(shownTableId()); }
+  function activeStops() { return global.CodonTables.get(shownTableId()).stops; }
+
+  function copyHit(h) { return Object.assign({}, h); }
 
   function runScan() {
     if (!state.records.length) return;
@@ -720,11 +758,14 @@
     var myId = state.runId;
     state.scanning = true;
     clearError(); clearSuccess(); clearInfo();
-    // keep any warning from load visible
+    // Load warnings stay; the previous scan's warnings go.
+    state.runWarnings = [];
+    renderWarnings();
+    var cfg = global.CodonRun.snapshot(state);
 
     var mode = state.mode;
     var tableId = state.activeTableId;
-    var stopSet = activeStopSet();
+    var stopSet = global.CodonTables.stopSet(tableId);
     var baseFeatures = state.features.slice();
     var hasCDS = state.hasCDS;
 
@@ -743,11 +784,23 @@
     global.ScanProgress.enter('parse', textChars); global.ScanProgress.report('parse', textChars);
 
     global.ScanProgress.enter('scan', totalBases * 6);
-    global.CodonScanner.scanAll(state.records, {
-      stopCodons: stopSet,
-      isCancelled: isCancelled,
-      onProgress: function (info) { if (isCancelled()) return; global.ScanProgress.report('scan', info.scannedUnits); }
-    }).then(function (scanResult) {
+    // The six-frame scan depends only on the sequences and the genetic code, so
+    // a mode or ORF-setting change reuses it. Hits are copied both ways because
+    // annotation writes on them. Not kept for very large inputs (memory).
+    var cache = state.scanCache;
+    var scanned = cache && cache.records === state.records && cache.tableId === tableId
+      ? Promise.resolve({ hits: cache.hits.map(copyHit), ambiguousBaseCount: cache.ambiguousBaseCount })
+      : global.CodonScanner.scanAll(state.records, {
+        stopCodons: stopSet,
+        isCancelled: isCancelled,
+        onProgress: function (info) { if (isCancelled()) return; global.ScanProgress.report('scan', info.scannedUnits); }
+      }).then(function (r) {
+        state.scanCache = !isCancelled() && totalBases <= MAX_CACHED_BASES
+          ? { records: state.records, tableId: tableId, hits: r.hits.map(copyHit), ambiguousBaseCount: r.ambiguousBaseCount }
+          : null;
+        return r;
+      });
+    scanned.then(function (scanResult) {
       if (isCancelled()) return;
       var hits = scanResult.hits;
       // Stable, zero-padded per-hit ids (stop_0001, ...) in scan order, shared
@@ -776,6 +829,7 @@
         global.ScanProgress.enter('annot', hits.length);
         annotatePromise = global.CodonAnnotate.annotate(hits, features, {
           tableId: tableId, // honor per-feature /transl_table during classification
+          records: state.records,
           isCancelled: isCancelled,
           onProgress: function (p) { if (isCancelled()) return; global.ScanProgress.report('annot', p.done); }
         });
@@ -785,7 +839,7 @@
 
       return annotatePromise.then(function () {
         if (isCancelled()) return;
-        finishPipeline(hits, features, tableId, stopSet, myId);
+        finishPipeline(hits, features, cfg, stopSet, myId);
       });
     }).catch(function (err) {
       if (isCancelled()) return;
@@ -795,12 +849,14 @@
     });
   }
 
-  function finishPipeline(hits, features, tableId, stopSet, myId) {
+  function finishPipeline(hits, features, cfg, stopSet, myId) {
+    state.run = cfg;
+    state.tableStart = 0;
     state.hits = hits;
     state.runFeatures = features;
     state.annotationActive = features.length > 0;
 
-    state.displayHits = (state.mode === 'coding')
+    state.displayHits = (cfg.mode === 'coding')
       ? hits.filter(function (h) { return h.context === 'cds-terminator' || h.context === 'orf-terminator'; })
       : hits;
 
@@ -813,19 +869,19 @@
     // Warn when N/ambiguity bases fell inside scanned codons (they may hide or
     // create stops). Definite ambiguous stops like TAR were still resolved.
     if (state.ambiguousBaseCount > 0) {
-      addWarning(fmtInt(state.ambiguousBaseCount) + ' ambiguous/N base(s) were present; codons that could be a stop under every resolution (e.g. TAR) were counted, others were skipped.');
+      addRunWarning(fmtInt(state.ambiguousBaseCount) + ' ambiguous/N base(s) were present; codons that could be a stop under every resolution (e.g. TAR) were counted, others were skipped.');
     }
 
     // Genetic-code sanity nudge: only meaningful with real CDS annotation, and
     // never for context-dependent codes (their internal "stops" are expected).
-    var activeTbl = global.CodonTables.get(state.activeTableId);
+    var activeTbl = global.CodonTables.get(cfg.activeTableId);
     state.codeSanity = null;
     if (state.hasCDS && !(activeTbl && activeTbl.ambiguous)) {
       var sanity = global.CodonReport.geneticCodeSanity(state.geneSummary);
       state.codeSanity = sanity;
     }
     // Surface the note attached to context-dependent codes (tables 27/28/31).
-    if (activeTbl && activeTbl.note) addWarning(activeTbl.note);
+    if (activeTbl && activeTbl.note) addRunWarning(activeTbl.note);
 
     setupResultColumns();
     populateCodonFilter();
@@ -837,19 +893,21 @@
     updateSanityNudge();
     updateReadthroughNote();
     updateExportButtons();
+    updateScopeControl();
     buildVizRecordSelect();
     renderViz();
     showResultsSection(true);
     animateStatCounts();
 
-    var rows = getFilteredSortedDisplayHits().slice(0, MAX_TABLE_ROWS);
+    var filtered = getFilteredSortedDisplayHits();
+    var rows = filtered.slice(0, MAX_TABLE_ROWS);
     global.ScanProgress.enter('render', Math.max(1, rows.length));
     renderResultsTableChunked(rows, myId, function () {
       if (myId !== state.runId) return;
       global.ScanProgress.finish();
       showProgressPanel(false);
       state.scanning = false;
-      updateTableNote();
+      updateTableNote(filtered);
       announceSuccess();
     });
   }
@@ -858,24 +916,46 @@
     var n = state.displayHits.length;
     var ss = seqStats();
     if (n === 0) {
+      var tbl = global.CodonTables.get(shownTableId());
       showInfo('No stops found for this configuration.' +
-        (state.mode === 'coding' ? ' Try switching to "All stop codons" to widen the search.' : ''));
+        (!tbl.stops.length ? ' Table ' + tbl.id + ' has no codon that is always a stop, so none can be listed from sequence alone.'
+          : shownMode() === 'coding' ? ' Try switching to "All stop codons" to widen the search.' : ''));
+      showLoadResult('Scan finished: no stop codons found.');
       announce('Scan complete: no stop codons found.');
       return;
     }
-    var msg = fmtInt(n) + ' ' + (state.mode === 'coding' ? 'coding ' : '') + 'stop codon' + (n === 1 ? '' : 's') +
+    var msg = fmtInt(n) + ' ' + (shownMode() === 'coding' ? 'coding ' : '') + 'stop codon' + (n === 1 ? '' : 's') +
       ' found across ' + fmtInt(ss.count) + ' sequence' + (ss.count === 1 ? '' : 's') + '.';
     showSuccess(msg);
+    showLoadResult(msg);
     announce('Scan complete: ' + msg);
+  }
+
+  // The result line next to the files, so a finished scan is visible without scrolling.
+  function showLoadResult(text) {
+    var el = $('load-result');
+    el.textContent = text + ' ';
+    var a = document.createElement('a');
+    a.href = '#results-section';
+    a.textContent = 'View results';
+    el.appendChild(a);
+    el.hidden = false;
   }
 
   function cancelScan() {
     if (!state.scanning) return;
+    if (debounceTimer) global.clearTimeout(debounceTimer);
     state.runId++;            // invalidates the in-flight run
     state.scanning = false;
     global.ScanProgress.cancel();
     showProgressPanel(false);
-    showInfo('Scan cancelled.');
+    // Put the controls back to what produced the results still on screen.
+    if (state.run) {
+      global.CodonRun.restore(state, state.run);
+      buildSettingsUI();
+      buildCodeNote();
+    }
+    showInfo(state.run ? 'Scan cancelled. The settings were put back to those of the results shown.' : 'Scan cancelled.');
     announce('Scan cancelled.');
   }
 
@@ -909,9 +989,7 @@
   // ====================================================================
 
   function codonColorIndex(codon) {
-    var stops = activeStops();
-    var i = stops.indexOf(codon);
-    return i >= 0 ? (i % 6) + 1 : 6;
+    return Number(/\d/.exec(global.CodonFigure.codonPaint(codon, activeStops()))[0]);
   }
   // Results-table codon pills render the codon as colored TEXT on the light card
   // background, so they use the darker --codon-N-ink ramp (>=4.5:1 WCAG AA on
@@ -927,9 +1005,10 @@
   function renderSummaryProvenance() {
     var el = $('summary-provenance');
     if (!el) return;
-    var parts = ['Translation table: ' + tableLabel(state.activeTableId) +
-      ' — from ' + (SOURCE_WORDS[state.tableSource] || state.tableSource) + '.'];
-    if (state.userOrganism) parts.push('Organism: ' + state.userOrganism + '.');
+    var run = state.run || state;
+    var parts = ['Translation table: ' + tableLabel(run.activeTableId) +
+      ' — from ' + (SOURCE_WORDS[run.tableSource] || run.tableSource) + '.'];
+    if (run.userOrganism) parts.push('Organism: ' + run.userOrganism + '.');
     el.textContent = parts.join(' ');
     el.hidden = false;
   }
@@ -974,9 +1053,10 @@
     var cards = [];
     cards.push({ label: 'Sequences', value: fmtInt(ss.count) });
     cards.push({ label: 'Total length', value: fmtInt(s.totalLength) + ' bp' });
-    cards.push({ label: 'GC content', value: s.gcPercent.toFixed(1) + '%' });
+    cards.push({ label: 'GC content', value: s.gcPercent.toFixed(1) + '%',
+      sub: s.ambiguousBases ? fmtInt(s.ambiguousBases) + ' N/ambiguous bases count in the length' : null });
     cards.push({
-      label: state.mode === 'coding' ? 'Gene-terminating stops' : 'Total stop codons',
+      label: shownMode() === 'coding' ? 'Gene-terminating stops' : 'Total stop codons',
       value: fmtInt(s.totalStops), hero: true
     });
 
@@ -1066,7 +1146,7 @@
           '" height="2" style="fill:var(--border)"/>');
       }
       var topY = marginTop + chartH - d.total * scale;
-      parts.push('<text x="' + (x + barW / 2).toFixed(1) + '" y="' + Math.max(topY - 6, marginTop + 10).toFixed(1) +
+      parts.push('<text x="' + (x + barW / 2).toFixed(1) + '" y="' + (topY - 6).toFixed(1) +
         '" text-anchor="middle" font-size="11" style="fill:var(--text-muted)">' + d.total + '</text>');
       parts.push('<text x="' + (x + barW / 2).toFixed(1) + '" y="' + (marginTop + chartH + 20) +
         '" text-anchor="middle" font-size="12" font-weight="600" style="fill:var(--text)">' + key + '</text>');
@@ -1074,6 +1154,52 @@
 
     return '<svg viewBox="0 0 ' + svgW + ' ' + svgH + '" width="' + svgW + '" height="' + svgH +
       '" xmlns="http://www.w3.org/2000/svg" role="presentation">' + parts.join('') + '</svg>';
+  }
+
+  // Register one of the two bar charts as a figure with its key.
+  function keyedChart(which, svg, stops) {
+    svg.keyItems = global.CodonFigure.codonItems(stops, 'square');
+    if (state.showKey) global.CodonFigure.embed(svg, svg.keyItems);
+    state.vizSvgs[which] = svg;
+    renderKeyRow(which);
+  }
+
+  // Under each figure: the standalone key (SVG / PNG) and the legend sentence.
+  function renderKeyRow(which) {
+    var host = document.querySelector('[data-key="' + which + '"]');
+    var svg = state.vizSvgs[which];
+    host.hidden = !svg || !svg.keyItems.length;
+    if (host.hidden) return;
+    if (!host.firstChild) {
+      host.innerHTML = '<span class="card-dl-label">Legend key:</span>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-fmt="svg">SVG</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-fmt="png">PNG</button>' +
+        '<textarea readonly rows="2" class="key-text"></textarea>';
+      host.querySelector('textarea').setAttribute('aria-label', 'Legend text for the ' + FIGURE_NAMES[which]);
+      host.addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-fmt]');
+        if (btn) onKeyDownload(which, btn.getAttribute('data-fmt'));
+      });
+    }
+    host.querySelector('textarea').value = global.CodonFigure.legendText(svg.keyItems, state.colorScheme);
+  }
+
+  var FIGURE_NAMES = { totals: 'stop codon totals', perframe: 'per-frame breakdown', genemap: 'gene / ORF map',
+    frame: 'six-frame stop track', density: 'stop-codon density', circular: 'circular genome plot' };
+
+  function exportFigure(markup, suffix, fmt) {
+    var name = baseFilename() + '.' + suffix + '.' + fmt;
+    if (fmt === 'svg') global.CodonExport.downloadSVG(markup, name);
+    else global.CodonExport.downloadPNG(markup, name, function () {
+      showError('The PNG could not be drawn. Use the SVG download instead.');
+    });
+  }
+
+  function onKeyDownload(which, fmt) {
+    var svg = state.vizSvgs[which];
+    if (!svg) return;
+    exportFigure(global.CodonExport.standaloneMarkup(global.CodonFigure.keySVG(svg.keyItems), state.colorScheme),
+      which + '.key', fmt);
   }
 
   // Simple "Stop codon totals" chart: one horizontal bar per stop-codon TYPE
@@ -1085,7 +1211,7 @@
     // gene-terminating stops (one per CDS/ORF) vs every six-frame chance triplet.
     var intro = $('totals-intro');
     if (intro) {
-      intro.textContent = state.mode === 'coding'
+      intro.textContent = shownMode() === 'coding'
         ? 'How many of each stop codon actually terminate a gene — the one real terminating stop per CDS' +
           (state.annotationActive && !state.hasCDS ? '/predicted ORF' : '') + ', not the six-frame chance triplets.'
         : 'How many of each stop codon are present, counted across the whole genome (all six reading frames).';
@@ -1108,6 +1234,7 @@
         '<text x="' + (barX + bw + 8) + '" y="' + cy + '" text-anchor="start" dominant-baseline="central" font-size="13" font-weight="700" fill="var(--text)">' + fmtInt(count) + '</text>';
     }).join('');
     el.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="inherit">' + body + '</svg>';
+    keyedChart('totals', el.firstChild, stops);
   }
 
   function renderFrameBreakdown() {
@@ -1115,6 +1242,7 @@
     var stops = activeStops();
     var table = tallyFrameCodon(state.displayHits, stops);
     $('frame-chart-container').innerHTML = buildFrameChartSVG(table, stops);
+    keyedChart('perframe', $('frame-chart-container').firstChild, stops);
 
     // Head
     var head = $('frame-thead-row'); head.innerHTML = '';
@@ -1223,7 +1351,9 @@
       intTd.appendChild(meterWrap);
       tr.appendChild(intTd);
 
-      appendCell(tr, r.terminatorCodon || '—');
+      appendCell(tr, (r.terminatorCodon || '—') +
+        (r.terminatorNote ? (r.terminatorNote.indexOf('poly') !== -1 ? ' (poly-A)' : ' (split)') : ''));
+      if (r.terminatorNote) tr.lastChild.title = r.terminatorNote;
       frag.appendChild(tr);
     });
     body.appendChild(frag);
@@ -1276,6 +1406,7 @@
   }
 
   function onSortClick(key) {
+    state.tableStart = 0;
     if (state.sort.key === key) state.sort.dir = state.sort.dir === 'asc' ? 'desc' : 'asc';
     else { state.sort.key = key; state.sort.dir = 'asc'; }
     setupResultColumns();
@@ -1448,27 +1579,30 @@
   function renderResultsTable() {
     if (!state.summary) return;
     renderCodonLegend();
-    var rows = getFilteredSortedDisplayHits().slice(0, MAX_TABLE_ROWS);
+    var filtered = getFilteredSortedDisplayHits();
+    if (state.tableStart >= filtered.length) state.tableStart = 0;
+    var rows = filtered.slice(state.tableStart, state.tableStart + MAX_TABLE_ROWS);
     var tbody = $('results-tbody');
     tbody.innerHTML = '';
     var frag = document.createDocumentFragment();
     rows.forEach(function (h) { frag.appendChild(buildResultRow(h)); });
     tbody.appendChild(frag);
-    updateTableNote();
+    updateTableNote(filtered);
   }
 
-  function updateTableNote() {
+  function updateTableNote(filtered) {
     var note = $('table-note');
-    var filtered = getFilteredSortedDisplayHits();
+    filtered = filtered || getFilteredSortedDisplayHits();
     var totalDisplay = state.displayHits.length;
     if (filtered.length === 0) {
       note.textContent = totalDisplay === 0
-        ? (state.mode === 'coding'
+        ? (shownMode() === 'coding'
             ? 'No coding / predicted stop codons for this configuration. Switch to "All stop codons" to see every hit.'
             : 'No stop codons were found in this input.')
         : 'No rows match the current filters (' + fmtInt(totalDisplay) + ' shown before filtering).';
     } else if (filtered.length > MAX_TABLE_ROWS) {
-      note.textContent = 'Showing ' + fmtInt(MAX_TABLE_ROWS) + ' of ' + fmtInt(filtered.length) +
+      note.textContent = 'Showing rows ' + fmtInt(state.tableStart + 1) + '–' +
+        fmtInt(Math.min(filtered.length, state.tableStart + MAX_TABLE_ROWS)) + ' of ' + fmtInt(filtered.length) +
         ' matching hits — download the full report for all rows.';
     } else if (filtered.length !== totalDisplay) {
       note.textContent = 'Showing ' + fmtInt(filtered.length) + ' of ' + fmtInt(totalDisplay) + ' hit' + (totalDisplay === 1 ? '' : 's') + '.';
@@ -1490,61 +1624,80 @@
     return name || 'stop_codon_report';
   }
 
+  // What the export-scope choice says (only offered when the two differ).
+  function exportScope() {
+    var field = $('export-scope-field');
+    return field.hidden ? 'shown' : $('export-scope').value;
+  }
+  function exportedHits() { return global.CodonRun.exportHits(exportScope(), state.hits, state.displayHits); }
+  function scopeText() { return global.CodonRun.scopeText(state.run, exportScope()); }
+
+  function updateScopeControl() {
+    var differs = state.hits.length !== state.displayHits.length;
+    $('export-scope-field').hidden = !differs;
+    if (!differs) return;
+    var opts = $('export-scope').options;
+    opts[0].textContent = 'Stops shown (' + fmtInt(state.displayHits.length) + ')';
+    opts[1].textContent = 'All stops in six frames (' + fmtInt(state.hits.length) + ')';
+  }
+
+  function tableOptions() {
+    return { includeAnnotation: state.annotationActive, tableId: state.run.activeTableId, scope: scopeText() };
+  }
+
+  function exportedSummary() {
+    var summary = global.CodonReport.buildSummary(exportedHits(), state.records, { stopCodons: activeStopSet() });
+    summary.provenance = provenanceMeta();
+    return summary;
+  }
+
+  function download(suffix, content, mime) {
+    global.CodonReport.triggerDownload(baseFilename() + suffix, content, mime);
+  }
+
   function onDownloadCsv() {
     if (!state.summary) return;
-    var includeAnnotation = state.annotationActive;
-    global.CodonReport.triggerDownload(
-      baseFilename() + '.stop_codons.csv',
-      global.CodonReport.toCSV(state.hits, { includeAnnotation: includeAnnotation }),
-      'text/csv;charset=utf-8'
-    );
+    download('.stop_codons.csv', global.CodonReport.toCSV(exportedHits(), tableOptions()), 'text/csv;charset=utf-8');
   }
 
   function provenanceMeta() {
+    var run = state.run;
     return {
-      organism: state.userOrganism || null,
+      organism: run.userOrganism || null,
       translationTable: {
-        id: state.activeTableId,
-        name: global.CodonTables.get(state.activeTableId).name,
-        source: state.tableSource // user|organism|declared|header|default
+        id: run.activeTableId,
+        name: global.CodonTables.get(run.activeTableId).name,
+        source: run.tableSource // user|organism|declared|header|default
       },
-      declaredTranslTable: state.declaredTableId,
-      detectedFromHeaders: state.headerTableId
+      declaredTranslTable: run.declaredTableId,
+      detectedFromHeaders: run.headerTableId,
+      scope: scopeText()
     };
   }
 
   function onDownloadJson() {
     if (!state.summary) return;
-    var fullSummary = global.CodonReport.buildSummary(state.hits, state.records, { stopCodons: activeStopSet() });
-    // Carry the organism the user indicated + chosen table as export provenance.
-    fullSummary.provenance = provenanceMeta();
     // Fold the per-gene summary + per-frame breakdown into the same document so
     // one JSON download carries every table shown in the UI.
     var extras = { stops: activeStops() };
     if (state.geneSummary && state.geneSummary.length) extras.geneSummary = state.geneSummary;
-    global.CodonReport.triggerDownload(
-      baseFilename() + '.stop_codons.json',
-      global.CodonReport.toJSON(fullSummary, state.hits, extras),
-      'application/json;charset=utf-8'
-    );
+    download('.stop_codons.json', global.CodonReport.toJSON(exportedSummary(), exportedHits(), extras),
+      'application/json;charset=utf-8');
   }
 
   function onDownloadTsv() {
     if (!state.summary) return;
-    global.CodonReport.triggerDownload(
-      baseFilename() + '.stop_codons.tsv',
-      global.CodonReport.toTSV(state.hits, { includeAnnotation: state.annotationActive }),
-      'text/tab-separated-values;charset=utf-8'
-    );
+    download('.stop_codons.tsv', global.CodonReport.toTSV(exportedHits(), tableOptions()),
+      'text/tab-separated-values;charset=utf-8');
+  }
+
+  function markdownText() {
+    return 'Scope: ' + scopeText() + '.\n\n' + global.CodonReport.toMarkdown(exportedHits(), tableOptions());
   }
 
   function onDownloadMarkdown() {
     if (!state.summary) return;
-    global.CodonReport.triggerDownload(
-      baseFilename() + '.stop_codons.md',
-      global.CodonReport.toMarkdown(state.hits, { includeAnnotation: state.annotationActive }),
-      'text/markdown;charset=utf-8'
-    );
+    download('.stop_codons.md', markdownText(), 'text/markdown;charset=utf-8');
   }
 
   // Copy text to the clipboard with a file:// -safe fallback (the async
@@ -1575,13 +1728,11 @@
 
   function onCopyTsv() {
     if (!state.summary) { showInfo('Run a scan first, then copy the table.'); return; }
-    copyToClipboard(global.CodonReport.toTSV(state.hits, { includeAnnotation: state.annotationActive }),
-      'Results table (TSV)');
+    copyToClipboard(global.CodonReport.toTSV(exportedHits(), tableOptions()), 'Results table (TSV)');
   }
   function onCopyMarkdown() {
     if (!state.summary) { showInfo('Run a scan first, then copy the table.'); return; }
-    copyToClipboard(global.CodonReport.toMarkdown(state.hits, { includeAnnotation: state.annotationActive }),
-      'Results table (Markdown)');
+    copyToClipboard(markdownText(), 'Results table (Markdown)');
   }
 
   // Concrete light-theme, AA-on-white codon ramps for the standalone HTML report
@@ -1598,10 +1749,9 @@
   function onDownloadHtmlReport() {
     if (!state.summary || !global.CodonReport.toHTMLReport) return;
     var stops = activeStops();
-    var fullSummary = global.CodonReport.buildSummary(state.hits, state.records, { stopCodons: activeStopSet() });
-    fullSummary.provenance = provenanceMeta();
-    // Static copy of the key chart (per-frame breakdown) over the FULL hit set.
-    var chartSVG = buildFrameChartSVG(tallyFrameCodon(state.hits, stops), stops);
+    var hits = exportedHits();
+    // Static copy of the key chart (per-frame breakdown) over the exported hits.
+    var chartSVG = buildFrameChartSVG(tallyFrameCodon(hits, stops), stops);
     var stopNames = {};
     stops.forEach(function (c) {
       stopNames[c] = (global.CodonTables.STOP_NAME && global.CodonTables.STOP_NAME[c]) || 'stop';
@@ -1609,12 +1759,9 @@
     var html = global.CodonReport.toHTMLReport({
       title: 'Stop Codon Finder report — ' + baseFilename(),
       generatedAt: new Date().toISOString(),
-      summary: fullSummary,
-      provenance: {
-        organism: state.userOrganism || null,
-        translationTable: { id: state.activeTableId, name: global.CodonTables.get(state.activeTableId).name }
-      },
-      hits: state.hits,
+      summary: exportedSummary(),
+      provenance: provenanceMeta(),
+      hits: hits,
       geneSummary: state.geneSummary,
       stops: stops,
       stopNames: stopNames,
@@ -1630,21 +1777,19 @@
     );
   }
 
-  // Shared payload for the workbook + text report: the FULL hit set, the full
-  // summary (never the on-screen filtered slice), provenance, and stop metadata.
+  // Shared payload for the workbook + text report: the exported hit set and its
+  // summary (never the table's filtered slice), provenance, and stop metadata.
   function reportPayload() {
     var stops = activeStops();
-    var fullSummary = global.CodonReport.buildSummary(state.hits, state.records, { stopCodons: activeStopSet() });
-    fullSummary.provenance = provenanceMeta();
     var stopNames = {};
     stops.forEach(function (c) {
       stopNames[c] = (global.CodonTables.STOP_NAME && global.CodonTables.STOP_NAME[c]) || 'stop';
     });
     return {
       generatedAt: new Date().toISOString(),
-      summary: fullSummary,
+      summary: exportedSummary(),
       provenance: provenanceMeta(),
-      hits: state.hits,
+      hits: exportedHits(),
       geneSummary: state.geneSummary || [],
       stops: stops,
       stopNames: stopNames,
@@ -1692,8 +1837,8 @@
     var stops = activeStops();
     global.CodonReport.triggerDownload(
       baseFilename() + '.frame_breakdown.' + (isTsv ? 'tsv' : 'csv'),
-      isTsv ? global.CodonReport.frameBreakdownToTSV(state.hits, stops)
-            : global.CodonReport.frameBreakdownToCSV(state.hits, stops),
+      isTsv ? global.CodonReport.frameBreakdownToTSV(state.displayHits, stops, global.CodonRun.scopeText(state.run, 'shown'))
+            : global.CodonReport.frameBreakdownToCSV(state.displayHits, stops, global.CodonRun.scopeText(state.run, 'shown')),
       (isTsv ? 'text/tab-separated-values' : 'text/csv') + ';charset=utf-8'
     );
   }
@@ -1718,7 +1863,11 @@
     if (!state.summary || !global.CodonExport) return;
     global.CodonReport.triggerDownload(
       baseFilename() + '.stop_codons.gff3',
-      global.CodonExport.toGFF3(state.hits, state.records, {}),
+      global.CodonExport.toGFF3(exportedHits(), state.records, {
+        tableId: state.run.activeTableId,
+        tableName: global.CodonTables.get(state.run.activeTableId).name,
+        scope: scopeText()
+      }),
       'text/plain;charset=utf-8'
     );
   }
@@ -1728,8 +1877,10 @@
     var bed9 = $('bed9-toggle') && $('bed9-toggle').checked;
     global.CodonReport.triggerDownload(
       baseFilename() + (bed9 ? '.stop_codons.bed9.bed' : '.stop_codons.bed'),
-      global.CodonExport.toBED(state.hits, {
-        bed9: bed9, stops: activeStops(),
+      global.CodonExport.toBED(exportedHits(), {
+        bed9: bed9, stops: activeStops(), records: state.records, scope: scopeText(),
+        tableId: state.run.activeTableId,
+        tableName: global.CodonTables.get(state.run.activeTableId).name,
         palette: (global.CodonPalettes && global.CodonPalettes.bedPalette(state.colorScheme)) || null
       }),
       'text/plain;charset=utf-8'
@@ -1753,7 +1904,7 @@
     if (!feats.length) { showInfo('No ORFs or CDS to translate. Switch to "Coding / predicted" mode or load an annotation.'); return; }
     global.CodonReport.triggerDownload(
       baseFilename() + '.proteins.faa',
-      global.CodonExport.toFastaProtein(feats, state.records, { tableId: state.activeTableId }),
+      global.CodonExport.toFastaProtein(feats, state.records, { tableId: shownTableId() }),
       'text/plain;charset=utf-8'
     );
   }
@@ -1769,14 +1920,26 @@
     return state.records[0];
   }
 
-  // Click a stop tick in any chart -> reveal + flash its results-table row.
+  // Click a stop tick in any chart -> reveal + flash its results-table row,
+  // turning to the page of rows that holds it.
   function selectHit(hitId) {
     if (hitId == null) return;
+    var msg = $('viz-message');
+    msg.hidden = true;
     var esc = (global.CSS && global.CSS.escape) ? global.CSS.escape(hitId) : hitId;
-    var row = document.querySelector('#results-tbody tr[data-hid="' + esc + '"]');
+    var find = function () { return document.querySelector('#results-tbody tr[data-hid="' + esc + '"]'); };
+    var row = find();
     if (!row) {
-      showInfo('That stop (' + hitId + ') is outside the current table view or filters.');
-      return;
+      var at = getFilteredSortedDisplayHits().map(function (h) { return h.id; }).indexOf(hitId);
+      if (at === -1) {
+        msg.textContent = 'Stop ' + hitId + ' is hidden by the table filters. Clear them to see its row.';
+        msg.hidden = false;
+        return;
+      }
+      state.tableStart = Math.floor(at / MAX_TABLE_ROWS) * MAX_TABLE_ROWS;
+      renderResultsTable();
+      row = find();
+      if (!row) return;
     }
     row.scrollIntoView({ block: 'center', behavior: 'smooth' });
     row.classList.add('row-flash');
@@ -1808,7 +1971,7 @@
 
     var common = {
       rec: rec, hits: state.displayHits, features: state.runFeatures,
-      stops: activeStops(), onSelect: selectHit
+      stops: activeStops(), onSelect: selectHit, showKey: state.showKey
     };
     // Gene / ORF map: shown only when there are genes/ORFs to draw for this
     // record (annotation CDS, or predicted ORFs in coding mode); hidden for a
@@ -1836,31 +1999,41 @@
       if (circBlock) circBlock.hidden = true;
       state.vizSvgs.circular = null;
     }
+    ['genemap', 'frame', 'density', 'circular'].forEach(renderKeyRow);
   }
 
   function onVizDownload(which, fmt) {
-    if (!global.CodonExport) return;
     var svg = state.vizSvgs[which];
     if (!svg) { showInfo('That chart is not available for the current view.'); return; }
-    var name = baseFilename() + '.' + which + '.' + (fmt === 'png' ? 'png' : 'svg');
-    if (fmt === 'png') global.CodonExport.downloadPNG(svg, name);
-    else global.CodonExport.downloadSVG(svg, name);
+    exportFigure(global.CodonExport.standaloneSVG(svg, state.colorScheme), which, fmt);
+  }
+
+  // Every download reports failure instead of doing nothing.
+  function guard(fn) {
+    return function () {
+      clearError();
+      try { return fn.apply(this, arguments); }
+      catch (err) {
+        showError('That download could not be made: ' + (err && err.message ? err.message : String(err)));
+        $('error-banner').scrollIntoView({ block: 'center' });
+      }
+    };
   }
 
   function setupExports() {
-    var g = $('download-gff3-btn'); if (g) g.addEventListener('click', onDownloadGff3);
-    var b = $('download-bed-btn'); if (b) b.addEventListener('click', onDownloadBed);
-    var fna = $('download-fna-btn'); if (fna) fna.addEventListener('click', onDownloadFna);
-    var faa = $('download-faa-btn'); if (faa) faa.addEventListener('click', onDownloadFaa);
+    var g = $('download-gff3-btn'); if (g) g.addEventListener('click', guard(onDownloadGff3));
+    var b = $('download-bed-btn'); if (b) b.addEventListener('click', guard(onDownloadBed));
+    var fna = $('download-fna-btn'); if (fna) fna.addEventListener('click', guard(onDownloadFna));
+    var faa = $('download-faa-btn'); if (faa) faa.addEventListener('click', guard(onDownloadFaa));
 
     // New results-table formats + clipboard + printable HTML report.
-    var tsv = $('download-tsv-btn'); if (tsv) tsv.addEventListener('click', onDownloadTsv);
-    var md = $('download-md-btn'); if (md) md.addEventListener('click', onDownloadMarkdown);
-    var html = $('download-html-btn'); if (html) html.addEventListener('click', onDownloadHtmlReport);
-    var xlsx = $('download-xlsx-btn'); if (xlsx) xlsx.addEventListener('click', onDownloadXlsx);
-    var txt = $('download-txt-btn'); if (txt) txt.addEventListener('click', onDownloadText);
-    var cpT = $('copy-tsv-btn'); if (cpT) cpT.addEventListener('click', onCopyTsv);
-    var cpM = $('copy-md-btn'); if (cpM) cpM.addEventListener('click', onCopyMarkdown);
+    var tsv = $('download-tsv-btn'); if (tsv) tsv.addEventListener('click', guard(onDownloadTsv));
+    var md = $('download-md-btn'); if (md) md.addEventListener('click', guard(onDownloadMarkdown));
+    var html = $('download-html-btn'); if (html) html.addEventListener('click', guard(onDownloadHtmlReport));
+    var xlsx = $('download-xlsx-btn'); if (xlsx) xlsx.addEventListener('click', guard(onDownloadXlsx));
+    var txt = $('download-txt-btn'); if (txt) txt.addEventListener('click', guard(onDownloadText));
+    var cpT = $('copy-tsv-btn'); if (cpT) cpT.addEventListener('click', guard(onCopyTsv));
+    var cpM = $('copy-md-btn'); if (cpM) cpM.addEventListener('click', guard(onCopyMarkdown));
 
     // Per-gene summary + per-frame breakdown card downloads (CSV + TSV each).
     var gc = $('gene-csv-btn'); if (gc) gc.addEventListener('click', function () { onDownloadGeneSummary('csv'); });
@@ -1882,6 +2055,12 @@
         });
       })(dls[i]);
     }
+
+    var keyToggle = $('key-toggle');
+    keyToggle.addEventListener('change', function () {
+      state.showKey = keyToggle.checked;
+      if (state.summary) { renderFrameBreakdown(); renderViz(); }
+    });
 
     // Results table row -> highlight the matching tick across the charts.
     var tbody = $('results-tbody');
@@ -1905,11 +2084,14 @@
     state.runId++;                 // kill any in-flight scan
     state.files = [];
     state.records = [];
+    state.scanCache = null;
     state.features = [];
     state.runFeatures = [];
     state.hits = [];
     state.displayHits = [];
     state.summary = null;
+    state.run = null;
+    $('organism-status').hidden = true;
     state.geneSummary = [];
     state.annotationActive = false;
     state.hasAnnotation = false;
@@ -2078,6 +2260,7 @@
         state.organismTableId = state.userOrganism
           ? global.CodonTables.organismToTable(state.userOrganism) : null;
         state.codeNoteDismissed = false;
+        $('organism-status').hidden = !(state.userOrganism && state.organismTableId == null);
         // Organism is precedence rule 2: it re-resolves the table unless the
         // user has already made an explicit manual pick (rule 1 wins).
         resolveTable();
@@ -2116,11 +2299,12 @@
   }
 
   function setupFilters() {
-    $('filter-seqid').addEventListener('input', renderResultsTable);
-    $('filter-codon').addEventListener('change', renderResultsTable);
-    $('filter-strand').addEventListener('change', renderResultsTable);
-    if ($('filter-gene')) $('filter-gene').addEventListener('input', renderResultsTable);
-    if ($('filter-context')) $('filter-context').addEventListener('change', renderResultsTable);
+    var refilter = function () { state.tableStart = 0; renderResultsTable(); };
+    $('filter-seqid').addEventListener('input', refilter);
+    $('filter-codon').addEventListener('change', refilter);
+    $('filter-strand').addEventListener('change', refilter);
+    if ($('filter-gene')) $('filter-gene').addEventListener('input', refilter);
+    if ($('filter-context')) $('filter-context').addEventListener('change', refilter);
   }
 
   // Any element carrying a data-tip (the inline "?" help icons and the .sci-note
@@ -2156,8 +2340,8 @@
     $('theme-toggle').addEventListener('click', toggleTheme);
     $('reset-btn').addEventListener('click', resetAll);
     $('cancel-btn').addEventListener('click', cancelScan);
-    $('download-csv-btn').addEventListener('click', onDownloadCsv);
-    $('download-json-btn').addEventListener('click', onDownloadJson);
+    $('download-csv-btn').addEventListener('click', guard(onDownloadCsv));
+    $('download-json-btn').addEventListener('click', guard(onDownloadJson));
 
     // Sanity-nudge one-click jump: focus the genetic-code selector so the user
     // can immediately pick a different translation table.

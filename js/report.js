@@ -24,6 +24,7 @@
     options = options || {};
     var totalLength = 0;
     var gcCount = 0;
+    var ambiguousBases = 0; // N and other IUPAC codes: in the length, never in G+C
 
     for (var i = 0; i < records.length; i++) {
       var seq = records[i].seq || '';
@@ -31,6 +32,7 @@
       for (var j = 0; j < seq.length; j++) {
         var c = seq.charAt(j);
         if (c === 'G' || c === 'C') gcCount++;
+        else if (c !== 'A' && c !== 'T') ambiguousBases++;
       }
     }
 
@@ -66,6 +68,7 @@
       sequenceCount: records.length,
       totalLength: totalLength,
       gcCount: gcCount,
+      ambiguousBases: ambiguousBases,
       gcPercent: totalLength > 0 ? (gcCount / totalLength) * 100 : 0,
       totalStops: totalStops,
       byCodon: byCodon,
@@ -80,9 +83,9 @@
   }
 
   /**
-   * One row per CDS feature. internalStops counts same-strand in-frame internal
-   * stops that fall within the CDS (i.e. hits classified 'cds-internal-inframe'
-   * whose featureId matches). Rows with internalStops>0 are flagged as possible
+   * One row per CDS feature. internalStops counts the same-strand in-frame
+   * premature stops of that CDS (every hit naming it in internalFeatureUids,
+   * whatever context the hit row has, plus split stops). Rows with internalStops>0 are flagged as possible
    * pseudogenes. Only meaningful when annotation features are present.
    */
   function buildGeneSummary(hits, features) {
@@ -92,9 +95,10 @@
     var cds = features.filter(function (f) { return f.type === 'CDS'; });
     if (!cds.length) return [];
 
-    // Map featureId -> row; also build quick lookup for terminator codon.
+    // One row per CDS, joined on the feature's internal key (never on its name:
+    // repeated or missing names must not merge genes).
     var rows = [];
-    var byId = {};
+    var byId = Object.create(null);
     cds.forEach(function (f) {
       var length = 0;
       for (var s = 0; s < f.segments.length; s++) length += (f.segments[s].end - f.segments[s].start + 1);
@@ -106,28 +110,34 @@
         length: length,
         internalStops: 0,
         terminatorCodon: null,
+        terminatorNote: null,
         featureId: fid,
         strand: f.strand,
         pseudogeneFlag: false
       };
       rows.push(row);
-      if (fid != null && byId[fid] === undefined) byId[fid] = row;
+      var key = f.uid != null ? f.uid : fid;
+      if (key != null && byId[key] === undefined) byId[key] = row;
     });
 
     for (var h = 0; h < hits.length; h++) {
       var hit = hits[h];
-      if (hit.context === 'cds-internal-inframe') {
-        if (hit.featureId == null) continue;
-        var rowI = byId[hit.featureId];
+      // Premature stops are credited to every CDS they cut short, including
+      // those whose hit row is another gene's terminator.
+      var internal = hit.internalFeatureUids || (hit.context !== 'cds-internal-inframe' ? [] :
+        [hit.featureUid != null ? hit.featureUid : hit.featureId]);
+      for (var ii = 0; ii < internal.length; ii++) {
+        var rowI = byId[internal[ii]];
         if (rowI) rowI.internalStops++;
-      } else if (hit.context === 'cds-terminator') {
+      }
+      if (hit.context === 'cds-terminator') {
         // A single terminator hit can terminate SEVERAL co-terminal CDS that
         // genuinely share one stop codon (e.g. phiX174 A/A*, lambda S105/S107);
         // annotate records every one on hit.terminatorFeatureIds. Credit them
         // all so no co-terminal gene shows a false "no stop". Common case: the
         // hit has a single featureId and terminatorFeatureIds is absent.
-        var termIds = hit.terminatorFeatureIds ||
-          (hit.featureId != null ? [hit.featureId] : null);
+        var termIds = hit.terminatorFeatureUids || hit.terminatorFeatureIds ||
+          (hit.featureUid != null ? [hit.featureUid] : (hit.featureId != null ? [hit.featureId] : null));
         if (!termIds) continue;
         for (var ti = 0; ti < termIds.length; ti++) {
           var rowT = byId[termIds[ti]];
@@ -136,6 +146,18 @@
       }
     }
 
+    // Stops with no genomic hit (set by CodonAnnotate.annotate).
+    cds.forEach(function (f, i) {
+      var row = rows[i];
+      row.internalStops += f.splitInternal || 0;
+      if (f.splitTerminator) {
+        row.terminatorCodon = f.splitTerminator;
+        row.terminatorNote = 'split across a junction';
+      } else if (f.polyAStop) {
+        row.terminatorCodon = 'TAA';
+        row.terminatorNote = 'completed by polyadenylation';
+      }
+    });
     rows.forEach(function (r) { r.pseudogeneFlag = r.internalStops > 0; });
     return rows;
   }
@@ -181,12 +203,18 @@
   // formats stay identical in column set, order, and hit-id threading. `strand`
   // and `frame` stay separate columns (matching the long-standing CSV); the
   // frame value is the unsigned reading frame (1/2/3) as in the CSV.
-  function resultsHeader(includeAnnotation) {
+  // `translTable` (NCBI table id, e.g. 11) is threaded onto every row so a
+  // CSV/TSV/Markdown export carries the genetic code it was generated under —
+  // two exports of the same FASTA under different tables can otherwise differ
+  // in their stop set while being textually indistinguishable in provenance.
+  function resultsHeader(includeAnnotation, translTable, scope) {
     var cols = ['stop_id', 'seq_id', 'start', 'end', 'strand', 'frame', 'codon', 'name'];
     if (includeAnnotation) cols = cols.concat(['gene', 'locus_tag', 'product', 'context', 'recoding_candidate']);
+    if (scope) cols.push('export_scope');
+    cols.push('transl_table');
     return cols;
   }
-  function resultsCells(h, includeAnnotation) {
+  function resultsCells(h, includeAnnotation, translTable, scope) {
     var cells = [
       h.id == null ? '' : h.id,
       h.seqId, h.start, h.end, h.strand, h.frame, h.codon, h.name
@@ -198,6 +226,8 @@
       cells.push(h.context == null ? '' : h.context);
       cells.push(h.recodingCandidate ? 'yes' : '');
     }
+    if (scope) cells.push(scope);
+    cells.push(translTable == null ? '' : translTable);
     return cells;
   }
 
@@ -217,9 +247,10 @@
   function toCSV(hits, options) {
     options = options || {};
     var ann = !!options.includeAnnotation;
+    var tbl = options.tableId == null ? '' : options.tableId;
     hits = hits || [];
-    var rows = hits.map(function (h) { return resultsCells(h, ann); });
-    return delimited(resultsHeader(ann), rows, ',', csvEscape, '\r\n');
+    var rows = hits.map(function (h) { return resultsCells(h, ann, tbl, options.scope); });
+    return delimited(resultsHeader(ann, tbl, options.scope), rows, ',', csvEscape, '\r\n');
   }
 
   /** hits -> TSV text. Same columns/threading as toCSV; tab-separated, LF lines
@@ -227,21 +258,23 @@
   function toTSV(hits, options) {
     options = options || {};
     var ann = !!options.includeAnnotation;
+    var tbl = options.tableId == null ? '' : options.tableId;
     hits = hits || [];
-    var rows = hits.map(function (h) { return resultsCells(h, ann); });
-    return delimited(resultsHeader(ann), rows, '\t', tsvEscape, '\n') + '\n';
+    var rows = hits.map(function (h) { return resultsCells(h, ann, tbl, options.scope); });
+    return delimited(resultsHeader(ann, tbl, options.scope), rows, '\t', tsvEscape, '\n') + '\n';
   }
 
   /** hits -> GitHub-flavoured Markdown table. Same columns/threading as toCSV. */
   function toMarkdown(hits, options) {
     options = options || {};
     var ann = !!options.includeAnnotation;
+    var tbl = options.tableId == null ? '' : options.tableId;
     hits = hits || [];
-    var header = resultsHeader(ann);
+    var header = resultsHeader(ann, tbl, options.scope);
     var lines = ['| ' + header.map(mdEscape).join(' | ') + ' |'];
     lines.push('| ' + header.map(function () { return '---'; }).join(' | ') + ' |');
     for (var i = 0; i < hits.length; i++) {
-      lines.push('| ' + resultsCells(hits[i], ann).map(mdEscape).join(' | ') + ' |');
+      lines.push('| ' + resultsCells(hits[i], ann, tbl, options.scope).map(mdEscape).join(' | ') + ' |');
     }
     return lines.join('\n') + '\n';
   }
@@ -249,7 +282,7 @@
   // ---- Per-gene summary as tabular text --------------------------------
   function geneSummaryHeader() {
     return ['gene', 'locus_tag', 'product', 'length_bp', 'internal_stops',
-      'terminator_codon', 'strand', 'pseudogene_flag', 'feature_id'];
+      'terminator_codon', 'strand', 'pseudogene_flag', 'feature_id', 'terminator_note'];
   }
   function geneSummaryCells(r) {
     return [
@@ -261,7 +294,8 @@
       r.terminatorCodon == null ? '' : r.terminatorCodon,
       r.strand == null ? '' : r.strand,
       r.pseudogeneFlag ? 'yes' : '',
-      r.featureId == null ? '' : r.featureId
+      r.featureId == null ? '' : r.featureId,
+      r.terminatorNote == null ? '' : r.terminatorNote
     ];
   }
   function geneSummaryToCSV(geneSummary) {
@@ -304,13 +338,23 @@
       return [key].concat(stops.map(function (c) { return d[c] || 0; })).concat([d.total]);
     });
   }
-  function frameBreakdownToCSV(hits, stops) {
-    var table = buildFrameBreakdown(hits, stops);
-    return delimited(frameBreakdownHeader(stops), frameBreakdownRows(table, stops), ',', csvEscape, '\r\n');
+  // With a `scope`, a trailing column says which hits were counted.
+  function scopedFrame(hits, stops, scope) {
+    var head = frameBreakdownHeader(stops);
+    var rows = frameBreakdownRows(buildFrameBreakdown(hits, stops), stops);
+    if (scope) {
+      head = head.concat(['export_scope']);
+      rows = rows.map(function (r) { return r.concat([scope]); });
+    }
+    return { head: head, rows: rows };
   }
-  function frameBreakdownToTSV(hits, stops) {
-    var table = buildFrameBreakdown(hits, stops);
-    return delimited(frameBreakdownHeader(stops), frameBreakdownRows(table, stops), '\t', tsvEscape, '\n') + '\n';
+  function frameBreakdownToCSV(hits, stops, scope) {
+    var t = scopedFrame(hits, stops, scope);
+    return delimited(t.head, t.rows, ',', csvEscape, '\r\n');
+  }
+  function frameBreakdownToTSV(hits, stops, scope) {
+    var t = scopedFrame(hits, stops, scope);
+    return delimited(t.head, t.rows, '\t', tsvEscape, '\n') + '\n';
   }
 
   /**
@@ -375,7 +419,11 @@
         doc.frameBreakdown.stops = extras.stops.slice();
       }
     }
-    return JSON.stringify(doc, null, 2);
+    // Internal join keys and scratch fields are not part of the export schema.
+    return JSON.stringify(doc, function (k, v) {
+      return (k === 'featureUid' || k === 'terminatorFeatureUids' || k === 'internalFeatureUids' ||
+        k === '_rpos') ? undefined : v;
+    }, 2);
   }
 
   // ---- Self-contained, printable HTML report ("report sheet") ----------
@@ -463,7 +511,7 @@
           r.product || '—',
           fmtInt(r.length),
           r.internalStops,
-          r.terminatorCodon || '—',
+          (r.terminatorCodon || '—') + (r.terminatorNote ? ' (' + r.terminatorNote + ')' : ''),
           r.strand || '—'
         ];
       });
@@ -510,6 +558,7 @@
     var provBits = [];
     if (prov.translationTable) provBits.push('Translation table ' + (prov.translationTable.id != null ? prov.translationTable.id + ' — ' : '') + htmlEscape(prov.translationTable.name || ''));
     if (prov.organism) provBits.push('Organism: ' + htmlEscape(prov.organism));
+    if (prov.scope) provBits.push('Scope: ' + htmlEscape(prov.scope));
     var provHtml = provBits.length ? '<p class="prov">' + provBits.join(' &middot; ') + '</p>' : '';
 
     var rootVars = '';
@@ -610,6 +659,7 @@
       sumRows.push(['Translation table', (tt.id != null ? tt.id + ' — ' : '') + (tt.name || '')]);
       if (tt.source) sumRows.push(['Table source', String(tt.source)]);
     }
+    if (prov.scope) sumRows.push(['Scope', prov.scope]);
     sumRows.push(['Sequences', Number(s.sequenceCount || 0)]);
     sumRows.push(['Total length (bp)', Number(s.totalLength || 0)]);
     sumRows.push(['GC content (%)', Number((s.gcPercent || 0).toFixed(2))]);
@@ -627,8 +677,9 @@
     var sheets = [{ name: 'Summary', header: true, rows: sumRows }];
 
     // --- Stop codons sheet: full results table (same columns as CSV) ---
-    var stopRows = [resultsHeader(ann)];
-    for (var i = 0; i < hits.length; i++) stopRows.push(resultsCells(hits[i], ann));
+    var wbTableId = (prov.translationTable && prov.translationTable.id != null) ? prov.translationTable.id : '';
+    var stopRows = [resultsHeader(ann, wbTableId)];
+    for (var i = 0; i < hits.length; i++) stopRows.push(resultsCells(hits[i], ann, wbTableId));
     sheets.push({ name: 'Stop codons', header: true, rows: stopRows });
 
     // --- Per-gene sheet (only when a per-gene summary exists) ---
@@ -688,6 +739,7 @@
       L.push('Genetic code: table ' + (tt.id != null ? tt.id : '?') +
         (tt.name ? ' (' + tt.name + ')' : '') + (tt.source ? ' — from ' + tt.source : ''));
     }
+    if (prov.scope) L.push('Scope: ' + prov.scope);
     L.push('');
 
     // Summary stats

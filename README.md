@@ -58,8 +58,35 @@ tagged with a **context**:
 | `orf-terminator` | terminates a predicted ORF (no-annotation mode) |
 | `cds-internal-inframe` | an in-frame stop **inside** a CDS — a candidate **readthrough / selenocysteine / programmed frameshift / annotation-or-sequencing artifact** |
 | `cds-internal-outframe` | a stop inside a CDS but in another frame |
-| `within-noncoding-gene` | inside a gene/mRNA/tRNA/rRNA |
-| `intergenic` | not inside any annotated feature |
+| `cds-recoded` | a stop that is recoded there (`/transl_except` Sec/Pyl, or the CDS's own genetic code) |
+| `within-noncoding-gene` | inside an annotated gene or transcript but not its CDS (rRNA, tRNA, UTR, intron, pseudogene); shown as "In a gene, outside its CDS" |
+| `intergenic` | not inside any annotated feature **on the same strand** (it may still lie opposite a gene) |
+
+A stop gets one context in the table: terminator, then in-frame internal, then
+recoded, then out of frame. The per-gene summary counts a premature stop for
+**every** CDS it cuts short, including one where the same triplet ends another
+gene; in the hit table and exports that stop is listed once, as the terminator.
+
+A codon counts as in frame only when all three of its bases are consecutive
+coding positions. A stop split by an intron or frameshift join, or completed by
+polyadenylation (`/transl_except aa:TERM`), has no genomic triplet: it appears in
+the per-gene summary only (`terminator_note`, internal-stop count).
+
+GFF3 and GTF are both read. CDS rows are merged into one gene by `ID` (GTF:
+`transcript_id`), or, for rows without an ID, by `Parent`; if your GFF3 puts the
+separate proteins of a polycistronic transcript on ID-less rows under one
+Parent, give each an ID. GFF3 `partial=true` with `start_range`/`end_range` marks
+truncated ends: no Met is substituted at a truncated 5' end and no stop is
+claimed past a truncated 3' end. `partial=true` without a range does not say
+which end, so both count as truncated. The GENCODE/Ensembl tags `cds_start_NF` and
+`cds_end_NF` on a CDS row are read the same way, in GTF and GFF3. Prodigal's
+`partial=10`/`01`/`11` and GTF's `partial "true"` are **not** read: such a gene is
+treated as complete, so if it is cut at its 5' end and its first codon is an
+alternative start (GTG, TTG, ...), its exported protein starts with a wrong M, and
+a stop codon directly after a cut 3' end is taken as its terminator. One sequence
+file and one annotation file are
+used at a time; to scan a chromosome and a plasmid together, put both sequences
+in one FASTA.
 
 You also get a **per-gene summary** (one row per CDS: gene, locus tag, product,
 length, internal-stop count, terminating codon, with a possible-pseudogene flag),
@@ -72,16 +99,20 @@ premature stops).
 
 ## Genetic code (any organism)
 
-A selector offers the common **NCBI translation tables** (1, 2, 3, 4, 5, 6, 9, 10,
-11, 12, 13, 14, 16, 21, 22, 23, 24, 25, 26, 33, plus the ambiguous 27/28/31 which
-are flagged, not hard-called). The stop set is data-driven per table, so organisms
+A selector offers every **NCBI translation table** (1-6, 9-16, 21-33). In the
+context-dependent codes the dual codons are named in the caption: in table 27
+`TGA` (stop or Trp) is still listed as a stop; in tables 28 and 31 the dual codons
+are not listed at all. The stop set is data-driven per table, so organisms
 that reassign codons are handled correctly — e.g. **table 4** (Mycoplasma) drops
 `TGA`, **table 6** (ciliates) keeps only `TGA`, **table 2** (vertebrate mito) adds
-`AGA`/`AGG`, and **tables 22/23** add the non-canonical stops `TCA`/`TTA`. Per-CDS
+`AGA`/`AGG`, **tables 22/23** add the non-canonical stops `TCA`/`TTA`, and
+**table 15** (Blepharisma Nuclear — the code used by crAss-like phages and Lak
+megaphages) reassigns `TAG` to glutamine, leaving only `TAA`/`TGA` as stops. Per-CDS
 `transl_table` declarations are honored. The table is auto-selected from a declared
 `transl_table`, or inferred from organism keywords in the headers, or you can just
 **indicate your organism** and let the tool pick — and you can always override it
-manually.
+manually. When a header does not settle the code (most mitochondria), the tool
+asks you to choose instead of guessing.
 
 ## Scan modes
 
@@ -98,11 +129,15 @@ all formats, so a row in one file maps to the same feature in another.
 
 | Format | Notes |
 |--------|-------|
-| **CSV** / **JSON** | full table + summary; JSON includes provenance (organism, table) |
-| **GFF3** (`.gff3`) | 1-based, inclusive; phase column `0` (frame is an attribute); percent-encoded attributes; `Is_circular` for circular inputs — drops into IGV/genome browsers |
-| **BED** (`.bed`) | **0-based, half-open** (`chromStart = start − 1`); optional colored `itemRgb` |
+| **CSV** / **TSV** / **Markdown** / **JSON** | full table + summary; every row/record carries `transl_table` (the NCBI genetic-code id the run used), and JSON also includes full provenance (organism, table, source) |
+| **GFF3** (`.gff3`) | 1-based, inclusive; phase column `.` (frame is an attribute, not the phase — phase is only meaningful for CDS); percent-encoded attributes; `transl_table=<id>` attribute plus a `# genetic code: table N` comment; `Is_circular` for circular inputs; origin-wrapping stops are emitted as two same-`ID` features rather than dropped — drops into IGV/genome browsers |
+| **BED** (`.bed`) | **0-based, half-open** (`chromStart = start − 1`); optional colored `itemRgb`; a `# genetic code: table N` comment; origin-wrapping stops are emitted as two same-`name` rows rather than dropped |
 | **FASTA** (`.fna` / `.faa`) | extracted ORF nucleotides and translated proteins (coding/ORF mode) |
-| **Figures** (`.svg` / `.png`) | any on-screen chart, exported as vector SVG or raster PNG |
+| **Figures** (`.svg` / `.png`) | every chart, as vector SVG or 2x PNG, always in the light palette on white |
+| **Legend key** | for every chart: a standalone key (`.svg` / `.png`), a sentence to paste into a figure legend, and a switch that places the same key on the figure |
+
+In coding mode, downloads contain the stops shown (one per gene) unless you pick
+"All stops in six frames"; each file records its scope.
 
 The coordinate convention is stated in-app: CSV/JSON/GFF3 are 1-based inclusive;
 BED is 0-based half-open.
@@ -113,7 +148,8 @@ Self-contained inline SVG (no libraries, theme-aware, colorblind-safe, downloada
 
 - a **six-frame stop map** — ticks per stop across all six frame lanes along the
   sequence, colored by codon;
-- a **stop-codon density** plot — a sliding window, forward and reverse;
+- a **stop-codon density** plot — counts in fixed adjacent bins (the last bin is
+  usually shorter), forward and reverse;
 - a **circular** plot for circular replicons (phages/plasmids).
 
 ## Learn / How this works
@@ -172,11 +208,13 @@ css/styles.css     Styling (light + dark themes, accessible palette)
 js/tables.js       NCBI translation tables (stop sets, alt starts, organism->table)
 js/parser.js       FASTA parsing + sequence normalization
 js/genbank.js      GenBank parser (sequence + features; complement/join; circular; transl_except)
-js/gff.js          GFF3 parser (+ phase column) -> normalized feature model
+js/gff.js          GFF3 / GTF parser (+ phase column) -> normalized feature model
 js/input.js        Format detection + one/two-file dispatch
 js/scanner.js      reverseComplement, six-frame scan, ambiguity handling, circular junctions, chunked scanAll, stable IDs
 js/annotate.js     Interval index + gene mapping + context classification
 js/orf.js          ORF prediction (start-to-stop / stop-to-stop; start-codon policy)
+js/runstate.js     What the results on screen were run with; export scope
+js/figurekey.js    Figure legend keys and the light figure palette
 js/report.js       Summary, per-gene summary, genetic-code sanity, CSV/JSON export
 js/export.js       GFF3 / BED / FASTA / SVG / PNG exports
 js/viz.js          Self-contained SVG visualizations
@@ -193,20 +231,27 @@ order — deliberately, so the app works identically via `file://` and `https://
 
 - Scanning runs in chunks that yield via `MessageChannel` (not paused in
   background tabs the way `requestAnimationFrame` is), so the UI stays responsive.
-  A ~4.6 Mb bacterial genome scans in roughly a second or two in a focused tab.
+  A 4.6 Mb synthetic sequence (378,000 stops) loads and scans in a few seconds.
 - **Background-tab caveat:** browsers throttle CPU-bound main-thread work in tabs
   hidden for a while, so a large scan left in a background tab slows down until you
   return. Results are unaffected — only speed.
 - Bundled real-genome examples (Lambda, phage N4, phiX174, MS2, human
   mitochondrion — spanning circular/linear, alternative genetic codes, and
   overlapping genes) add ~440 KB to the page; trim any from `js/sample.js` if
-  you prefer a lighter download. The tool is validated across 12 diverse
-  genomes (NCBI translation tables 1/2/4/11; phage/bacterium/virus/organelle/
-  eukaryote).
+  you prefer a lighter download. `node tests/run.mjs` checks the genetic codes
+  against NCBI's (via Biopython), protein translations against the bundled
+  records' `/translation`, and known-answer cases for parsing, annotation,
+  exports and figure keys.
 - Recoding (selenocysteine, readthrough, frameshifts) **cannot be called from
   sequence alone** — the app flags candidates rather than asserting them. ORFs are
   not joined across a circular origin. Genetic code is applied globally (mixed
   `transl_table` files warn).
+- On a **circular** replicon, frame numbering across the origin junction uses the
+  same `(position % 3) + 1` rule as the linear pass, which only continues the
+  same reading frame across the junction when the replicon length is a multiple
+  of 3 — this is inherent to how reading frames wrap on a circle, not a bug, but
+  it means the frame label of an origin-spanning codon can look discontinuous
+  for replicon lengths not divisible by 3.
 
 ## Browser support
 

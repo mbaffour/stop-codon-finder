@@ -1245,3 +1245,43 @@ h2 .help, h3 .help, .setting-label .help, .stat-label .help { vertical-align: mi
   white-space: pre-wrap; word-break: break-word; color: var(--text);
 }
 .ext-links { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 6px 0; font-size: 0.84rem; }
+
+/* -------- Scan result line by the files; message by the charts ------------- */
+.load-result { margin: 12px 0 0; font-weight: 600; }
+.viz-message {
+  position: sticky; top: 8px; z-index: 5; margin: 8px 0; padding: 8px 12px;
+  background: var(--bg-subtle); border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  font-size: 0.86rem;
+}
+
+/* -------- Legend key: switch, per-figure downloads and legend text -------- */
+.key-switch { display: flex; margin: 0 0 12px; }
+.fig-key-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.fig-key-row[hidden] { display: none; }
+.fig-key-row .key-text {
+  flex: 1 1 100%; width: 100%; resize: vertical; padding: 6px 8px; font: inherit; font-size: 0.82rem;
+  color: var(--text); background: var(--bg-subtle); border: 1px solid var(--border); border-radius: var(--radius-sm);
+}
+
+/* -------- Tooltips take no space until shown, and stay on narrow screens --- */
+.help[data-tip]::after, .help[data-tip]::before,
+.sci-note[data-tip]::after, .sci-note[data-tip]::before { display: none; }
+.help[data-tip]:hover::after, .help[data-tip]:focus-visible::after,
+.help[data-tip]:hover::before, .help[data-tip]:focus-visible::before,
+.sci-note[data-tip]:hover::after, .sci-note[data-tip]:focus-visible::after,
+.sci-note[data-tip]:hover::before, .sci-note[data-tip]:focus-visible::before { display: block; }
+/* On a phone the bubble spans its card, just under the "?" it belongs to.
+   (position: fixed would not do: the cards carry transforms.) */
+@media (max-width: 640px) {
+  .help, .sci-note { position: static; }
+  .help[data-tip]::after, .sci-note[data-tip]::after {
+    left: 12px; right: 12px; top: auto; bottom: auto; margin-top: 24px;
+    transform: none; width: auto; max-width: none;
+  }
+  .help[data-tip]::before, .sci-note[data-tip]::before { content: none; }
+}
+
+/* Must follow the entrance animation's own rule to override it. */
+@media (prefers-reduced-motion: reduce) {
+  #results-section:not([hidden]) > * { animation: none; }
+}

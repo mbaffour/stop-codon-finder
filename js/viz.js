@@ -10,8 +10,10 @@
  *
  * Renderers (each clears `container`, draws, and returns the <svg> element):
  *   renderFrameTrack(container, opts)  six-frame stop-position track (sixpack)
- *   renderDensity(container, opts)     sliding-window stop-density plot
+ *   renderDensity(container, opts)     stop density in fixed adjacent bins
  *   renderCircular(container, opts)    circular genome plot (circular replicons)
+ *   renderGeneMap(container, opts)     genes / ORFs in their reading-frame lanes
+ *   Each returned <svg> carries `keyItems`, its legend key (see figurekey.js).
  *
  * opts: { rec, hits, features, stops, onSelect, maxTicks }
  *   rec      {id, seq, circular}
@@ -43,10 +45,7 @@
     t.textContent = s;
     return t;
   }
-  function codonColor(codon, stops) {
-    var i = stops ? stops.indexOf(codon) : -1;
-    return 'var(--codon-' + ((i >= 0 ? i : 5) % 6 + 1) + ')';
-  }
+  function codonColor(codon, stops) { return global.CodonFigure.codonPaint(codon, stops); }
   function hitsFor(hits, recId) {
     var out = [];
     for (var i = 0; i < (hits || []).length; i++) if (hits[i].seqId === recId) out.push(hits[i]);
@@ -98,7 +97,11 @@
     });
   }
 
-  function finish(container, svg, opts) {
+  // `items` is the figure's legend key; it is kept on the element for the
+  // standalone key, and placed on the figure when opts.showKey is set.
+  function finish(container, svg, opts, items) {
+    svg.keyItems = items || [];
+    if (opts && opts.showKey) global.CodonFigure.embed(svg, svg.keyItems);
     ensureLinkStyle();
     container.innerHTML = '';
     container.appendChild(svg);
@@ -184,10 +187,10 @@
         { 'text-anchor': 'middle', 'font-size': 10, fill: 'var(--text-muted)' }));
     }
 
-    return finish(container, svg, opts);
+    return finish(container, svg, opts, global.CodonFigure.codonItems(stops, 'tick'));
   }
 
-  // ---- 2) Sliding-window stop-density plot -----------------------------
+  // ---- 2) Stop-density plot (fixed adjacent bins) -----------------------------
 
   function renderDensity(container, opts) {
     opts = opts || {};
@@ -196,7 +199,7 @@
     var L = rec.seq.length;
     var recHits = hitsFor(opts.hits, rec.id);
 
-    var W = 900, top = 30, left = 54, right = 20, bottom = 34, plotH = 150;
+    var W = 900, top = 30, left = 54, right = 20, bottom = 24, plotH = 150;
     var plotW = W - left - right;
     var H = top + plotH + bottom;
 
@@ -217,8 +220,8 @@
       viewBox: '0 0 ' + W + ' ' + H, width: W, height: H,
       role: 'img', 'aria-label': 'Stop-codon density along the sequence'
     });
-    svg.appendChild(txt(left, 18, 'Stop-codon density — window ' + bpLabel(binSize) +
-      ' (peak ' + maxV + ' per window)', { 'font-size': 13, 'font-weight': 600, fill: 'var(--text)' }));
+    svg.appendChild(txt(left, 18, 'Stop-codon density — bins of ' + bpLabel(binSize) +
+      ' (peak ' + maxV + ' per bin)', { 'font-size': 13, 'font-weight': 600, fill: 'var(--text)' }));
 
     // Plot each bin at the GENOMIC CENTRE of the bases it covers, using the SAME
     // base->x mapping as the position axis below (px = left + (pos/L)*plotW). Bin
@@ -261,13 +264,11 @@
       svg.appendChild(txt(px, top + plotH + 16, bpLabel(p), { 'text-anchor': 'middle', 'font-size': 10, fill: 'var(--text-muted)' }));
     }
 
-    // Legend.
-    svg.appendChild(el('rect', { x: left, y: H - 12, width: 10, height: 10, fill: 'var(--accent)', 'fill-opacity': 0.5 }));
-    svg.appendChild(txt(left + 14, H - 3, 'forward (+)', { 'font-size': 10, fill: 'var(--text-muted)' }));
-    svg.appendChild(el('rect', { x: left + 90, y: H - 12, width: 10, height: 10, fill: 'var(--codon-5)', 'fill-opacity': 0.35 }));
-    svg.appendChild(txt(left + 104, H - 3, 'reverse (−)', { 'font-size': 10, fill: 'var(--text-muted)' }));
-
-    return finish(container, svg, opts);
+    return finish(container, svg, opts, [
+      { label: 'forward strand (+)', paint: 'var(--accent)', shape: 'area', opacity: 0.5 },
+      { label: 'reverse strand (−)', paint: 'var(--codon-5)', shape: 'area', opacity: 0.35 },
+      { label: 'both strands', paint: 'var(--accent-strong)', shape: 'line' }
+    ]);
   }
 
   // ---- 3) Circular genome plot -----------------------------------------
@@ -282,6 +283,52 @@
     var large = ((a1 - a0) % 360 + 360) % 360 > 180 ? 1 : 0;
     return 'M ' + p0.x.toFixed(2) + ' ' + p0.y.toFixed(2) +
       ' A ' + r + ' ' + r + ' 0 ' + large + ' 1 ' + p1.x.toFixed(2) + ' ' + p1.y.toFixed(2);
+  }
+
+  // Arcs of one record's genes: one per segment in file order, CDS/ORF rather
+  // than the gene row that repeats it, and each gene on the first band (per
+  // strand) where none of its segments overlaps another gene's.
+  var MAX_BANDS = 6;
+  function circularArcs(features, recId, L) {
+    var mine = (features || []).filter(function (f) { return f.seqId === recId; });
+    var coding = mine.filter(function (f) { return f.type === 'CDS' || f.type === 'ORF'; });
+    // Keyed lookups, not gene-by-gene comparison: a bacterial genome has thousands.
+    var tags = new Set(), names = new Set(), spans = new Set();
+    coding.forEach(function (c) {
+      tags.add(c.strand + c.locusTag);
+      names.add(c.strand + c.name);
+      spans.add(c.strand + c.start + '-' + c.end);
+    });
+    var shadowed = function (g) {
+      return (g.locusTag && tags.has(g.strand + g.locusTag)) || (g.name && names.has(g.strand + g.name)) ||
+        spans.has(g.strand + g.start + '-' + g.end);
+    };
+    var feats = coding.concat(mine.filter(function (f) { return f.type === 'gene' && !shadowed(f); }));
+    feats.sort(function (a, b) { return a.start - b.start || b.end - a.end; });
+    var bands = { '+': [], '-': [] }, out = [];
+    feats.forEach(function (f) {
+      var segs = (f.orderedSegments && f.orderedSegments.length) ? f.orderedSegments
+        : (f.segments && f.segments.length) ? f.segments : [{ start: f.start, end: f.end }];
+      var strand = f.strand === '-' ? '-' : '+';
+      var lanes = bands[strand], lane = 0;
+      var clash = function (used) {
+        return segs.some(function (s) {
+          return used.some(function (u) { return s.start <= u.end && s.end >= u.start; });
+        });
+      };
+      // Genes come in order of start, so what ended before this one cannot clash again.
+      for (var k = 0; k < lanes.length; k++) {
+        lanes[k] = lanes[k].filter(function (u) { return u.end >= f.start; });
+      }
+      while (lane < MAX_BANDS - 1 && lanes[lane] && clash(lanes[lane])) lane++;
+      lanes[lane] = (lanes[lane] || []).concat(segs);
+      segs.forEach(function (s) {
+        var a0 = (s.start - 1) / L * 360, a1 = s.end / L * 360;
+        a1 = Math.min(a0 + 359.9, Math.max(a1, a0 + 0.4));
+        out.push({ feat: f, strand: strand, lane: lane, a0: a0, a1: a1 });
+      });
+    });
+    return out;
   }
 
   function renderCircular(container, opts) {
@@ -310,19 +357,23 @@
     svg.appendChild(el('circle', { cx: cx, cy: cy, r: Rseq, fill: 'none',
       stroke: 'var(--border-strong)', 'stroke-width': 1.5 }));
 
-    // Genes as arcs on inner bands (+ outside, - inside), colored by strand.
-    var feats = (opts.features || []).filter(function (f) {
-      return f.seqId === rec.id && (f.type === 'CDS' || f.type === 'ORF' || f.type === 'gene');
-    });
-    feats.forEach(function (f) {
-      var a0 = ang(f.start), a1 = ang(f.end);
-      if (a1 <= a0) a1 = a0 + Math.max(0.4, ang(f.end + L) - a0); // guard tiny/degenerate
-      var r = f.strand === '-' ? Rgene - geneW : Rgene;
-      svg.appendChild(el('path', {
-        d: arcPath(cx, cy, r, a0, a1), fill: 'none',
-        stroke: f.strand === '-' ? 'var(--codon-4)' : 'var(--accent)',
-        'stroke-width': geneW, 'stroke-linecap': 'butt', 'stroke-opacity': 0.75
-      }));
+    // Genes as arcs on inner bands (forward outside, reverse inside), one arc
+    // per segment, overlapping genes on separate bands.
+    var arcs = circularArcs(opts.features, rec.id, L);
+    var nPlus = arcs.reduce(function (m, a) { return a.strand === '+' ? Math.max(m, a.lane + 1) : m; }, 0);
+    var strands = {};
+    arcs.forEach(function (arc) {
+      var band = arc.strand === '-' ? nPlus + arc.lane : arc.lane;
+      var paint = arc.strand === '-' ? 'var(--strand-minus)' : 'var(--accent)';
+      strands[arc.strand] = paint;
+      var path = el('path', {
+        d: arcPath(cx, cy, Rgene - band * (geneW + 1), arc.a0, arc.a1), fill: 'none',
+        stroke: paint, 'stroke-width': geneW, 'stroke-linecap': 'butt', 'stroke-opacity': 0.75
+      });
+      var title = el('title');
+      title.textContent = geneName(arc.feat);
+      path.appendChild(title);
+      svg.appendChild(path);
     });
 
     // Stop ticks radiating just outside the backbone, colored by codon.
@@ -359,7 +410,13 @@
     svg.appendChild(txt(cx, cy - 6, rec.id, { 'text-anchor': 'middle', 'font-size': 13, 'font-weight': 600, fill: 'var(--text)' }));
     svg.appendChild(txt(cx, cy + 12, bpLabel(L) + ' · circular', { 'text-anchor': 'middle', 'font-size': 11, fill: 'var(--text-muted)' }));
 
-    return finish(container, svg, opts);
+    var items = global.CodonFigure.codonItems(stops, 'tick');
+    ['+', '-'].forEach(function (strand) {
+      if (strands[strand]) {
+        items.push({ label: 'genes, ' + (strand === '+' ? 'forward' : 'reverse') + ' strand', paint: strands[strand], shape: 'arc', opacity: 0.75 });
+      }
+    });
+    return finish(container, svg, opts, items);
   }
 
   // ---- 4) Gene / ORF map -----------------------------------------------
@@ -374,9 +431,10 @@
   var DEFAULT_MAX_GENES = 8000; // hard render cap (E. coli ~4,318 CDS renders in full)
   var FOCUS_CAP = 600;          // add per-gene keyboard focus only below this count
 
-  // The stable key by which a hit's featureId identifies its feature. Mirrors
-  // annotate.applyName: id || locusTag || name.
-  function featureKey(f) { return f.id != null ? f.id : (f.locusTag != null ? f.locusTag : f.name); }
+  // Internal key a hit carries for its feature (featureUid); mirrors annotate.uidOf.
+  function featureKey(f) {
+    return f.uid != null ? f.uid : (f.id != null ? f.id : (f.locusTag != null ? f.locusTag : f.name));
+  }
 
   // A gene's frame lane, derived from its terminating stop hit when known
   // (exact), else computed from the 3'-terminal codon geometry (fallback for
@@ -415,10 +473,12 @@
     var termByKey = {};
     recHits.forEach(function (h) {
       if (h.context !== 'cds-terminator' && h.context !== 'orf-terminator') return;
-      if (h.featureId != null && termByKey[h.featureId] === undefined) termByKey[h.featureId] = h;
-      if (h.terminatorFeatureIds) {
-        for (var i = 0; i < h.terminatorFeatureIds.length; i++) {
-          var id = h.terminatorFeatureIds[i];
+      var key = h.featureUid != null ? h.featureUid : h.featureId;
+      if (key != null && termByKey[key] === undefined) termByKey[key] = h;
+      var shared = h.terminatorFeatureUids || h.terminatorFeatureIds;
+      if (shared) {
+        for (var i = 0; i < shared.length; i++) {
+          var id = shared[i];
           if (termByKey[id] === undefined) termByKey[id] = h;
         }
       }
@@ -438,9 +498,9 @@
     var focusable = feats.length <= FOCUS_CAP;
 
     var W = 900, laneH = 24, laneGap = 7, top = 42, left = 54, right = 20;
-    var axisH = 26, legendH = 26;
+    var axisH = 26;
     var plotW = W - left - right;
-    var H = top + FRAME_LANES.length * (laneH + laneGap) + axisH + legendH;
+    var H = top + FRAME_LANES.length * (laneH + laneGap) + axisH;
     var svg = el('svg', {
       viewBox: '0 0 ' + W + ' ' + H, width: W, height: H,
       role: 'img',
@@ -540,7 +600,8 @@
         ? oseg.map(function (s) { return s.start.toLocaleString() + '–' + s.end.toLocaleString(); }).join(', ') + ' bp'
         : f.start.toLocaleString() + '–' + f.end.toLocaleString() + ' bp';
       var tipText = nm + ' · ' + f.type + ' · strand ' + (minus ? '−' : '+') + ' · frame ' + lane +
-        ' · ' + coords + ' · stop ' + (term ? term.codon : 'none detected');
+        ' · ' + coords + ' · stop ' + (term ? term.codon : f.splitTerminator ? f.splitTerminator + ' (split across a junction)'
+          : f.polyAStop ? 'TAA (completed by polyadenylation)' : 'none detected');
       var title = el('title'); title.textContent = tipText; g.appendChild(title);
       tipData[gi] = tipText;
 
@@ -565,22 +626,13 @@
         { 'text-anchor': 'middle', 'font-size': 10, fill: 'var(--text-muted)' }));
     }
 
-    // Legend: codon colours (active stop set) + strand/arrow note.
-    var lgY = axisY + axisH;
-    var lx = left;
-    stops.forEach(function (codon) {
-      svg.appendChild(el('path', {
-        d: 'M ' + lx + ' ' + (lgY - 5) + ' L ' + (lx + 9) + ' ' + lgY + ' L ' + lx + ' ' + (lgY + 5) + ' Z',
-        fill: codonColor(codon, stops)
-      }));
-      var t = txt(lx + 13, lgY + 4, codon, { 'font-size': 10, fill: 'var(--text-muted)' });
-      svg.appendChild(t);
-      lx += 13 + codon.length * 7 + 12;
-    });
-    svg.appendChild(txt(lx + 4, lgY + 4, '▸ arrow = 3′ stop; points 5′→3′ (+ right, − left)',
-      { 'font-size': 10, fill: 'var(--text-muted)' }));
+    var items = global.CodonFigure.codonItems(stops, 'triangle');
+    items.push({ label: anyCDS ? 'gene / CDS body' : 'predicted ORF body', paint: 'var(--border-strong)', shape: 'box', opacity: 0.85 });
+    if (feats.some(function (f) { return !termByKey[featureKey(f)]; })) {
+      items.push({ label: 'no genomic stop triplet at the 3′ end', paint: 'var(--text-muted)', shape: 'triangle' });
+    }
 
-    finish(container, svg, opts);
+    finish(container, svg, opts, items);
 
     // Rich hover / focus tooltip (in addition to the native <title>). The tooltip
     // node is a sibling of the SVG so figure export (which clones the SVG) is
@@ -623,6 +675,7 @@
     renderFrameTrack: renderFrameTrack,
     renderDensity: renderDensity,
     renderCircular: renderCircular,
-    renderGeneMap: renderGeneMap
+    renderGeneMap: renderGeneMap,
+    circularArcs: circularArcs
   };
 })(typeof window !== 'undefined' ? window : this, document);

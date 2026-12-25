@@ -104,7 +104,11 @@
         pos += 'complement('.length;
         var before = strandComplement;
         strandComplement = !strandComplement;
+        var from = segments.length;
         parseList(')');
+        // complement() reverses the order of what it encloses, and only that,
+        // so join(complement(b),complement(a)) == complement(join(a,b)).
+        segments.push.apply(segments, segments.splice(from).reverse());
         strandComplement = before;
         expect(')');
         return;
@@ -167,14 +171,11 @@
       if (sg._hiFuzzy) { if (strand === '+') partial3 = true; else partial5 = true; }
     }
 
-    // Biological 5'->3' segment order. GenBank lists join() segments in
-    // 5'->3' order of the assembled plus-strand sequence; complement() then
-    // reverses the whole thing. So the biological order is the file order for
-    // '+', and the reverse of the file order for '-'. This is what preserves
-    // the true termini of ORIGIN-wrapping (circular) features such as
-    // join(3981..5386,1..136), whose 3' end is 136, not max(coord)=5386.
-    var fileOrder = segments.map(function (sg) { return { start: sg.start, end: sg.end }; });
-    var ordered = (strand === '-') ? fileOrder.slice().reverse() : fileOrder;
+    // Biological 5'->3' segment order: the order parsed above (each complement()
+    // having reversed its own list). This preserves the true termini of
+    // ORIGIN-wrapping features such as join(3981..5386,1..136), whose 3' end is
+    // 136, not max(coord)=5386.
+    var ordered = segments.map(function (sg) { return { start: sg.start, end: sg.end }; });
 
     // Sort ascending by start (used by the interval index) and strip flags.
     segments.sort(function (a, b) { return a.start - b.start || a.end - b.end; });
@@ -321,6 +322,7 @@
         locusTag: quals.locus_tag !== undefined ? quals.locus_tag : null,
         product: quals.product !== undefined ? quals.product : null,
         proteinId: quals.protein_id !== undefined ? quals.protein_id : null,
+        translation: quals.translation !== undefined ? quals.translation.replace(/\s+/g, '') : null,
         translTable: quals.transl_table !== undefined ? parseInt(quals.transl_table, 10) : null,
         // /codon_start (1/2/3) -> phase (0/1/2): bases to skip at the 5' end to
         // reach the first codon. Only meaningful for CDS; the analog of GFF3
